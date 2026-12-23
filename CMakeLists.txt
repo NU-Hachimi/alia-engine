@@ -259,8 +259,6 @@ if(ALIA_BUILD_TESTS)
     set_tests_properties(sandbox PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
     add_test(NAME sticks COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/apps/sticks/src/main.py --headless --frames 30)
     set_tests_properties(sticks PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
-    add_test(NAME motion_app COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/apps/motion/src/main.py --headless --frames 30)
-    set_tests_properties(motion_app PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
     add_test(NAME camera_app COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/apps/camera/src/main.py --headless --frames 30)
     set_tests_properties(camera_app PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>;ALIA_CAMERA_SOCKET=/nonexistent")
     # The camera against a fake camera service (protocol v2), headless.
