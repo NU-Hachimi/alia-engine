@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 #include <memory>
 #include <string>
 
@@ -43,7 +44,8 @@ struct BufferDesc {
     bool dynamic = false;  // updated every frame
 };
 
-enum class Format { RGBA8, Depth24, Depth32F, R8, R16F, RGBA16F };  // 16F: uploaded from floats
+// 16F: uploaded from floats. ETC2: compressed 4x4 blocks (asset/etc2.hpp), uploaded from TextureDesc::levels.
+enum class Format { RGBA8, Depth24, Depth32F, R8, R16F, RGBA16F, Etc2Rgb, Etc2Rgba };
 enum class Filter { Nearest, Linear };
 enum class Wrap { Clamp, Repeat };  // outside 0..1: the edge, or the texture again (tiling)
 struct TextureDesc {
@@ -55,6 +57,9 @@ struct TextureDesc {
     // RGBA8 only: a mip chain, made from the pixels (and again after each update), so a texture seen small and
     // far away (a tiled floor) doesn't shimmer; a third more memory.
     bool mipmaps = false;
+    // ETC2 only: the levels as they are stored (bottom row first, GL's order), the image then each half down to 1x1;
+    // more than one level is a mip chain. Can't be updated.
+    const std::vector<std::vector<uint8_t>>* levels = nullptr;
 };
 
 // A Linux dmabuf holding one 8-bit plane (DRM_FORMAT_R8), imported without a copy (camera frames).

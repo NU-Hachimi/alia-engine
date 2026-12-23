@@ -57,10 +57,11 @@ names = import_glb(w, "pipeline/models/crate.glb",
                    scale=1.0,             # 文件不是米的时候
                    filter=None,           # 纹理过滤；默认用文件里采样器的 magFilter，没有就 nearest
                    mipmaps=False,
+                   compress=None,         # "etc2"：纹理压成 ETC2 存（图片要是 PNG；docs/textures.md T3c）
                    warnings=[])           # 没带过来的东西（下表）记在这里
 # -> {"meshes": [...], "materials": [...], "textures": [...]}
-add_png(w, "pipeline/textures/wood.png", wrap="repeat")       # 一个纹理，名字是文件名（PackWriter.add_texture）
-add_atlas(w, "ui", {"heart": "pipeline/ui/heart.png"}, padding=None, filter="nearest", mipmaps=False)  # 图集（T3b）
+add_png(w, "pipeline/textures/wood.png", wrap="repeat")       # 一个纹理，名字是文件名（PackWriter.add_texture）；compress="etc2" 压缩
+add_atlas(w, "ui", {"heart": "pipeline/ui/heart.png"}, padding=None, filter="nearest", mipmaps=False)  # 图集（T3b）；compress 同上
 
 width, height, rgba = read_png("pipeline/parts/eyes.png")     # 像素（RGBA，从上往下）：自己在 CPU 上合成的时候
 scene = read_glb("pipeline/hair/bob.glb", merge=True, scale=1) # GlbScene：.meshes（数组）、.materials、.images
@@ -120,7 +121,7 @@ True：写入只比较、不落盘；所以只通过 `ctx.write` / `write_pack` 
 | 步 | 内容 |
 |---|---|
 | I1 ✅ | `alia_import`（`read_png`、`read_glb`、`import_glb`、`add_png`）、`alia assets [--check|--force]`、游戏的构建函数 |
-| 纹理 | T3b ✅（图集）、T3d ✅（公告板、HD-2D 精灵）、T3c（ETC2，也进 `alia assets`），`docs/textures.md` |
+| 纹理 | T3b ✅（图集）、T3d ✅（公告板、HD-2D 精灵）、T3c ✅（ETC2，`alia assets` 的 `compress = "etc2"`），`docs/textures.md` |
 | I2 | 节点层级当 rig、插件的构建函数、预算检查 |
 
 导入和纹理是两条线：导入大部分是几何（三角形、变换、绕序、颜色、UV）和结构（节点层级 → rig），只有材质的那一块（glTF 的

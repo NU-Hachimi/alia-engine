@@ -49,10 +49,15 @@ struct MaterialData {
 // when loaded), with how it is sampled.
 struct TextureData {
     int width = 0, height = 0;
-    uint8_t format = 0;
+    uint8_t format = 0;  // 0 a PNG or JPEG file; 1 ETC2 RGB, 2 ETC2 RGBA (asset/etc2.hpp)
     bool linear = false, repeat = false, mipmaps = false;
-    const uint8_t* data = nullptr;  // into the pack's bytes
+    const uint8_t* data = nullptr;  // into the pack's bytes: the file, or the ETC2 levels as stored
     size_t size = 0;
+    struct Level {
+        const uint8_t* data;  // into the pack's bytes
+        size_t size;
+    };
+    std::vector<Level> levels;  // ETC2: the image, then (mipmaps) each half down to 1x1, bottom row first
     struct Region {
         std::string name;
         uint16_t x = 0, y = 0, w = 0, h = 0;  // pixels of the stored image, top-left origin

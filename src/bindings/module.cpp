@@ -15,6 +15,7 @@
 #include <cstring>
 #include <stdexcept>
 
+#include "asset/etc2.hpp"
 #include "core/log.hpp"
 #include "runtime/app.hpp"
 #include "runtime/engine.hpp"
@@ -624,6 +625,26 @@ NB_MODULE(alia_engine, m) {
         "common flags (--headless, --frames N, --screenshot PATH, --stats, --input-log, --size, --render, "
         "--rotate) are taken from it, anything else is the game's.");
 
+    m.def(
+        "encode_etc2",
+        [](int width, int height, const nb::bytes& rgba, std::optional<bool> alpha, bool mipmaps) {
+            if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || rgba.size() != size_t(width) * height * 4)
+                throw nb::value_error("encode_etc2: width, height 1..4096 and width * height * 4 bytes of RGBA");
+            const auto* px = reinterpret_cast<const uint8_t*>(rgba.data());
+            const bool a = alpha ? *alpha : asset::has_alpha(width, height, px);
+            std::vector<std::vector<uint8_t>> levels;
+            {
+                nb::gil_scoped_release unlocked;
+                levels = asset::encode_etc2(width, height, px, a ? asset::Etc2::Rgba : asset::Etc2::Rgb, mipmaps);
+            }
+            nb::list out;
+            for (auto& l : levels) out.append(nb::bytes(reinterpret_cast<const char*>(l.data()), l.size()));
+            return nb::make_tuple(a ? "etc2a" : "etc2", out);
+        },
+        "width"_a, "height"_a, "rgba"_a, "alpha"_a = nb::none(), "mipmaps"_a = false,
+        "ETC2-compress an image (docs/textures.md T3c; the pack tools call it): -> (format, [level bytes]). format "
+        "'etc2' (RGB, 8 bytes a 4x4 block) or 'etc2a' (RGBA, 16): alpha None picks by whether any pixel is less than "
+        "opaque. Levels: the image, then with mipmaps each half down to 1x1, stored bottom row first (GL's order).");
     m.def("strip_runtime_flags",
           [](std::vector<std::string> args) {
               runtime::RunOptions o;
@@ -1145,6 +1166,14 @@ NB_MODULE(alia_engine, m) {
                      },
                      "An atlas's named parts (from a pack: alia_import.add_atlas), {name: (u0, v0, u1, v1)} (0..1, "
                      "top-left origin): a material's uv_rect, hud_image's src. {} for other textures.")
+        .def_prop_ro("format",
+                     [](PyTexture& t) {
+                         auto* i = t.info();
+                         return !i || i->format == 0 ? "rgba8" : i->format == 2 ? "etc2a" : "etc2";
+                     },
+                     "'rgba8' (decoded images, made in code), 'etc2' or 'etc2a' (compressed in a pack, docs/textures.md T3c).")
+        .def_prop_ro("gpu_bytes", [](PyTexture& t) { auto* i = t.info(); return i ? i->gpu_bytes() : size_t(0); },
+                     "Its size on the GPU, mip levels included.")
         .def_prop_ro("error", [](PyTexture& t) -> nb::object {
             auto* i = t.info();
             if (t.id == runtime::Engine::kLensTexture || (i && i->error.empty())) return nb::none();

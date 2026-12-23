@@ -89,11 +89,15 @@ Meshes are named, not stored: the engine resolves them against the meshes loaded
 
 ```
 u16 width  u16 height           from the image's header (the writer reads it)
-u8 format                       0: a PNG or JPEG file as it was given, decoded when the pack is loaded
+u8 format                       0: a PNG or JPEG file as it was given, decoded when the pack is loaded;
+                                1: ETC2 RGB, 2: ETC2 RGBA (EAC alpha), uploaded as they are (docs/textures.md T3c)
 u8 flags                        bit 0 linear filter (else nearest), bit 1 repeat (else clamp), bit 2 mipmaps,
                                 bit 3 an atlas: a region table follows the file's bytes
 u16 0
-u32 size, then the file's bytes
+u32 size, then the file's bytes (format 0) or the levels (1, 2):
+                                u8 levels (1, or with flags bit 2 a full chain down to 1x1); per level u32 size and
+                                its 4x4 blocks, 8 bytes (RGB) or 16 (RGBA) each, ceil(w/4) x ceil(h/4) of them,
+                                bottom block row first (GL's order); level i is max(1, w >> i) x max(1, h >> i)
 flags bit 3: u16 regions; per region: u16 name length  name (UTF-8, no '/')  u16 x  u16 y  u16 w  u16 h
                                       (pixels of the stored image, top-left origin)
 ```
@@ -111,4 +115,4 @@ keep pictures identical to the source. When a game's vertex bandwidth shows up i
 with int16 positions (per-mesh scale and offset) and packed normals becomes a new colour/position mode, with the
 GPU vertex format to match.
 
-Still to come: ETC2 in the texture entry (docs/textures.md T3c); atlases (T3b) are the region table above.
+ETC2 (formats 1 and 2, added 2026-12-23) is at most 2048 on each side; an engine from before it refuses such a texture.

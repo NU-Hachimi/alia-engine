@@ -31,7 +31,7 @@ _HEADER = struct.Struct("<4sHHII")   # magic, version, reserved, entry count, di
 _DIR = struct.Struct("<BBHII")       # type, flags, name length, offset, size
 _MESH = struct.Struct("<IIBBH")      # vertices, triangles, colours (bit0 palette, bit1 rgb), flags (bit0 double-sided, bit1 parts)
 _MATERIAL = struct.Struct("<BBBBfffBBHf")
-_TEXTURE = struct.Struct("<HHBBHI")  # width, height, format (0: PNG / JPEG file), flags (linear, repeat, mipmaps, regions), 0, size
+_TEXTURE = struct.Struct("<HHBBHI")  # width, height, format (0: PNG / JPEG file, 1 ETC2, 2 ETC2 RGBA), flags (linear, repeat, mipmaps, regions), 0, size
 _REGION = struct.Struct("<4H")       # x, y, w, h in pixels of the stored image
 SHADING = {"flat": 0, "smooth": 1, "unlit": 2}
 COLOR = {"palette": 0, "vertex": 1, "texture": 2}
@@ -82,6 +82,32 @@ class PackWriter:
         size = image_size(image)
         if not size or not all(0 < v < 65536 for v in size):
             raise PackError(f"{name}: not a PNG or JPEG")
+        self._texture(name, size, 0, image, filter, wrap, mipmaps, regions)
+
+    def add_compressed_texture(self, name, width, height, format, levels, filter="nearest", wrap="clamp", regions=None):
+        """A texture already compressed (docs/textures.md T3c): `format` 'etc2' (RGB) or 'etc2a' (RGBA) and its
+        levels as alia_engine.encode_etc2 gives them (the image, then with mipmaps each half down to 1x1). The engine
+        uploads them as they are: nothing to decode, an eighth (etc2) or a quarter (etc2a) of RGBA8 on the GPU.
+        alia_import's add_png / add_atlas / import_glb do it with compress='etc2'. At most 2048 on the longer side."""
+        fmt = {"etc2": 1, "etc2a": 2}.get(format)
+        if fmt is None:
+            raise PackError(f"{name}: format 'etc2' or 'etc2a', not {format!r}")
+        if not (0 < width <= 2048 and 0 < height <= 2048):
+            raise PackError(f"{name}: a compressed texture is 1..2048 on each side ({width}x{height})")
+        full, side, block = 1, max(width, height), 16 if fmt == 2 else 8
+        while side > 1:
+            side, full = side // 2, full + 1
+        if len(levels) not in (1, full):
+            raise PackError(f"{name}: {len(levels)} levels: 1, or {full} (a mip chain down to 1x1)")
+        blob = struct.pack("<B", len(levels))
+        for i, level in enumerate(levels):
+            w, h = max(1, width >> i), max(1, height >> i)
+            if len(level) != (w + 3) // 4 * ((h + 3) // 4) * block:
+                raise PackError(f"{name}: level {i} is {len(level)} bytes, not {(w + 3) // 4 * ((h + 3) // 4) * block}")
+            blob += struct.pack("<I", len(level)) + bytes(level)
+        self._texture(name, (width, height), fmt, blob, filter, wrap, len(levels) > 1, regions)
+
+    def _texture(self, name, size, fmt, data, filter, wrap, mipmaps, regions):
         if filter not in ("nearest", "linear") or wrap not in ("clamp", "repeat"):
             raise PackError(f"{name}: filter 'nearest' or 'linear', wrap 'clamp' or 'repeat'")
         if any(n == name and t == TEXTURE for t, n, _ in self.entries):
@@ -99,7 +125,7 @@ class PackWriter:
             flags |= 8
             table = struct.pack("<H", len(regions)) + table
         # the regions come after the image: an engine from before them reads the texture and ignores them
-        self.entries.append((TEXTURE, name, _TEXTURE.pack(*size, 0, flags, 0, len(image)) + image + table))
+        self.entries.append((TEXTURE, name, _TEXTURE.pack(*size, fmt, flags, 0, len(data)) + data + table))
 
     def add_material(self, name, shading="flat", color="palette", palette_index=0, light="sun", ambient=-1.0,
                      diffuse=-1.0, emissive=0.0, alpha_mode="opaque", opacity=1.0, double_sided=False, fog=True,

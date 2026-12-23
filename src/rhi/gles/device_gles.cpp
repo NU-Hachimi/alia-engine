@@ -128,8 +128,9 @@ public:
     TextureH create_texture(const TextureDesc& d) override {
         GlTexture t{0, d.width, d.height, d.format};
         t.wrap = d.wrap;
-        t.mipmaps = d.mipmaps && d.format == Format::RGBA8;
-        const int levels = t.mipmaps ? mip_levels(d.width, d.height) : 1;
+        const bool etc2 = d.format == Format::Etc2Rgb || d.format == Format::Etc2Rgba;
+        t.mipmaps = etc2 ? d.levels && d.levels->size() > 1 : d.mipmaps && d.format == Format::RGBA8;
+        const int levels = etc2 ? (d.levels ? int(d.levels->size()) : 1) : t.mipmaps ? mip_levels(d.width, d.height) : 1;
         glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
         GLint filter = d.filter == Filter::Linear ? GL_LINEAR : GL_NEAREST;
@@ -156,6 +157,17 @@ public:
                 glTexStorage2D(GL_TEXTURE_2D, levels, GL_RGBA8, d.width, d.height);
             }
             break;
+        case Format::Etc2Rgb:
+        case Format::Etc2Rgba: {
+            const GLenum internal = d.format == Format::Etc2Rgba ? GL_COMPRESSED_RGBA8_ETC2_EAC : GL_COMPRESSED_RGB8_ETC2;
+            glTexStorage2D(GL_TEXTURE_2D, levels, internal, d.width, d.height);
+            for (int i = 0; d.levels && i < levels; i++) {
+                const auto& l = (*d.levels)[size_t(i)];
+                glCompressedTexSubImage2D(GL_TEXTURE_2D, i, 0, 0, std::max(1, d.width >> i), std::max(1, d.height >> i),
+                                          internal, GLsizei(l.size()), l.data());
+            }
+            break;
+        }
         case Format::Depth24:
             glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT24, d.width, d.height);
             break;

@@ -161,19 +161,48 @@ def read_png(src):
     return w, h, bytes(out)
 
 
-def add_png(writer, src, name=None, filter="nearest", wrap="clamp", mipmaps=False):
+def add_png(writer, src, name=None, filter="nearest", wrap="clamp", mipmaps=False, compress=None):
     """A PNG (or JPEG) file as a texture of the pack (PackWriter.add_texture), named after the file by default.
-    Returns the name."""
+    compress 'etc2': decoded here and stored ETC2-compressed (PNG only; docs/textures.md T3c). Returns the name."""
     if name is None:
         if not isinstance(src, (str, os.PathLike)):
             raise AssetError("add_png: name= is needed for bytes")
         name = os.path.splitext(os.path.basename(os.fspath(src)))[0]
     data, _, where = _source(src)
     try:
-        writer.add_texture(name, data, filter=filter, wrap=wrap, mipmaps=mipmaps)
+        _add_image(writer, name, data, filter, wrap, mipmaps, compress, where)
     except alia_pack.PackError as err:
         raise AssetError(f"{where}: {err}") from None
     return name
+
+
+COMPRESS = (None, "etc2")
+
+
+def _add_compressed(writer, name, width, height, rgba, compress, filter, wrap, mipmaps, regions=None):
+    """RGBA -> ETC2 (RGB, or RGBA when any pixel is less than opaque) with alia_engine's encoder (etcpak), into the
+    pack. The engine module is there wherever alia assets runs (the runtime image) and in the engine's tests."""
+    if compress not in COMPRESS:
+        raise AssetError(f"{name}: compress None or 'etc2', not {compress!r}")
+    try:
+        import alia_engine
+    except ImportError:
+        raise AssetError(f"{name}: compress='etc2' needs the engine's module (alia_engine) to encode") from None
+    if width > 2048 or height > 2048:
+        raise AssetError(f"{name}: {width}x{height}: a compressed texture is at most 2048 on each side")
+    fmt, levels = alia_engine.encode_etc2(width, height, rgba, mipmaps=mipmaps)
+    writer.add_compressed_texture(name, width, height, fmt, levels, filter=filter, wrap=wrap, regions=regions)
+
+
+def _add_image(writer, name, data, filter, wrap, mipmaps, compress, where):
+    """A PNG or JPEG file's bytes as a texture: as it is, or (compress) decoded and compressed (PNG only)."""
+    if not compress:
+        writer.add_texture(name, data, filter=filter, wrap=wrap, mipmaps=mipmaps)
+        return
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise AssetError(f"{where}: compress='etc2' takes PNG images (this one isn't: save it as PNG)")
+    width, height, rgba = read_png(data)
+    _add_compressed(writer, name, width, height, rgba, compress, filter, wrap, mipmaps)
 
 
 def write_png(width, height, rgba):
@@ -191,11 +220,16 @@ def write_png(width, height, rgba):
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-def _shelves(sizes, padding, width):
+def _cell(w, h, padding, align):
+    """An image's cell in an atlas: the image, padding round it, rounded up to whole `align` blocks."""
+    return -(-(w + 2 * padding) // align) * align, -(-(h + 2 * padding) // align) * align
+
+
+def _shelves(sizes, padding, width, align=1):
     """Shelf packing at one width: {name: (x, y)} and the height used, or None when something is wider."""
     at, x, y, shelf = {}, 0, 0, 0
     for name, (w, h) in sizes:
-        cw, ch = w + 2 * padding, h + 2 * padding
+        cw, ch = _cell(w, h, padding, align)
         if cw > width:
             return None
         if x + cw > width:
@@ -205,17 +239,18 @@ def _shelves(sizes, padding, width):
     return at, y + shelf
 
 
-def pack_atlas(images, padding=1, max_side=2048):
+def pack_atlas(images, padding=1, max_side=2048, align=1):
     """{name: (width, height, rgba)} -> (width, height, rgba, {name: (x, y, w, h)}): the images side by side in one,
     each surrounded by `padding` copies of its own edge pixels (so filtering and small mip levels don't pick up a
-    neighbour). Width a power of two, height a multiple of 4, the smallest area that fits in max_side."""
+    neighbour). Width a power of two, height a multiple of 4, the smallest area that fits in max_side. align 4: each
+    image's cell (with its padding) in whole 4x4 blocks, the edge pixels filling it (ETC2: no block mixes two images)."""
     if not images:
         raise AssetError("pack_atlas: no images")
     sizes = sorted(((n, (w, h)) for n, (w, h, _) in images.items()), key=lambda e: (-e[1][1], -e[1][0], e[0]))
     best = None
     width = 4
     while width <= max_side:
-        placed = _shelves(sizes, padding, width)
+        placed = _shelves(sizes, padding, width, align)
         if placed:
             at, height = placed
             height = -(-height // 4) * 4
@@ -231,19 +266,21 @@ def pack_atlas(images, padding=1, max_side=2048):
         rgba = bytes(rgba)
         if len(rgba) != w * h * 4:
             raise AssetError(f"pack_atlas: {name}: {w}x{h} needs {w * h * 4} bytes")
-        for row in range(-padding, h + padding):
+        cw, ch = _cell(w, h, padding, align)
+        for row in range(-padding, ch - padding):
             src = rgba[min(max(row, 0), h - 1) * w * 4:][:w * 4]
-            line = src[:4] * padding + src + src[-4:] * padding
+            line = src[:4] * padding + src + src[-4:] * (cw - w - padding)
             start = ((y + row) * width + x - padding) * 4
             out[start:start + len(line)] = line
     return width, height, bytes(out), {n: (x, y, images[n][0], images[n][1]) for n, (x, y) in at.items()}
 
 
-def add_atlas(writer, name, images, padding=None, filter="nearest", mipmaps=False, max_side=2048):
+def add_atlas(writer, name, images, padding=None, filter="nearest", mipmaps=False, max_side=2048, compress=None):
     """Small images as one texture of the pack, an atlas (docs/textures.md T3b): `images` is {region: a PNG (path or
     bytes) or (width, height, rgba)}. Materials name a region as texture="<name>/<region>" (the writer works out
     their uv_rect); the game gets Texture.regions. padding: edge pixels repeated round each image (default 1, with
-    mipmaps 4). Returns {region: (u0, v0, u1, v1)}."""
+    mipmaps 4). compress 'etc2': stored compressed (docs/textures.md T3c), each image in whole 4x4 blocks. Returns
+    {region: (u0, v0, u1, v1)}."""
     if padding is None:
         padding = 4 if mipmaps else 1
     decoded = {}
@@ -253,10 +290,13 @@ def add_atlas(writer, name, images, padding=None, filter="nearest", mipmaps=Fals
         else:
             w, h, rgba = read_png(src)
             decoded[region] = (w, h, rgba)
-    width, height, rgba, rects = pack_atlas(decoded, padding, max_side)
+    width, height, rgba, rects = pack_atlas(decoded, padding, max_side, align=4 if compress else 1)
     try:
-        writer.add_texture(name, write_png(width, height, rgba), filter=filter, wrap="clamp", mipmaps=mipmaps,
-                           regions=rects)
+        if compress:
+            _add_compressed(writer, name, width, height, rgba, compress, filter, "clamp", mipmaps, rects)
+        else:
+            writer.add_texture(name, write_png(width, height, rgba), filter=filter, wrap="clamp", mipmaps=mipmaps,
+                               regions=rects)
     except alia_pack.PackError as err:
         raise AssetError(str(err)) from None
     return {r: (x / width, y / height, (x + w) / width, (y + h) / height) for r, (x, y, w, h) in rects.items()}
@@ -572,7 +612,7 @@ def _nearest(rgb, palette):
 
 
 def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="smooth", scale=1.0, filter=None,
-               mipmaps=False, palette=None, warnings=None):
+               mipmaps=False, palette=None, warnings=None, compress=None):
     """A glTF 2.0 file's meshes, materials and textures into `writer` (an alia_pack.PackWriter). Returns
     {"meshes": [...], "materials": [...], "textures": [...]}, the names added:
 
@@ -583,6 +623,7 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
     colours) or "palette" (each triangle snapped to the nearest of `palette`, default the engine's default palette:
     the handheld's flat look). shading: "smooth", "flat" or "unlit" (materials with KHR_materials_unlit are unlit
     anyway). filter: a texture's filter; default its sampler's magFilter, else "nearest". mipmaps: for every texture.
+    compress 'etc2': textures stored ETC2-compressed (their images must be PNG; docs/textures.md T3c).
     What isn't carried over (metal / roughness, emissive, a factor on a textured material, texture transforms) is
     reported in `warnings` (a list, appended to) when one is given."""
     data, _, where = _source(src)
@@ -604,8 +645,8 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
             unique = label
             while unique in taken:
                 unique, n = f"{label}.{n}", n + 1
-            writer.add_texture(unique, scene.images[index].data, filter=filter or mat.filter or "nearest",
-                               wrap=mat.wrap or "repeat", mipmaps=mipmaps)
+            _add_image(writer, unique, scene.images[index].data, filter or mat.filter or "nearest", mat.wrap or "repeat",
+                       mipmaps, compress, f"{where}: image {scene.images[index].name}")
             image_names[index] = unique
             names["textures"].append(unique)
         return image_names[index]

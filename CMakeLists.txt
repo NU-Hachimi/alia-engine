@@ -35,6 +35,11 @@ add_library(alia_stb STATIC third_party/stb_impl.c)
 target_include_directories(alia_stb SYSTEM PUBLIC third_party/stb)
 set_target_properties(alia_stb PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# etcpak's ETC2 encoder (docs/textures.md T3c): its own code, built as it is (no -Werror)
+add_library(alia_etcpak STATIC third_party/etcpak/ProcessRGB.cpp third_party/etcpak/Tables.cpp third_party/etcpak/Dither.cpp)
+target_include_directories(alia_etcpak SYSTEM PUBLIC third_party/etcpak)
+target_compile_options(alia_etcpak PRIVATE -w)
+
 add_library(alia_glm INTERFACE)
 target_include_directories(alia_glm SYSTEM INTERFACE third_party/glm)
 target_compile_definitions(alia_glm INTERFACE GLM_FORCE_XYZW_ONLY GLM_ENABLE_EXPERIMENTAL)
@@ -107,9 +112,11 @@ target_link_libraries(alia_render PUBLIC alia_rhi PRIVATE alia_glm)
 
 # ---- L4 asset ----
 add_library(alia_asset STATIC
-  src/asset/pack.cpp)
+  src/asset/pack.cpp
+  src/asset/etc2.cpp)
 target_include_directories(alia_asset PUBLIC src)
 target_compile_options(alia_asset PRIVATE ${ALIA_WARNINGS})
+target_link_libraries(alia_asset PRIVATE alia_etcpak)
 
 # ---- L5 world ----
 add_library(alia_entt INTERFACE)
@@ -275,6 +282,8 @@ if(ALIA_BUILD_TESTS)
     set_tests_properties(textured_materials PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
     add_test(NAME billboards COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_billboards.py)
     set_tests_properties(billboards PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
+    add_test(NAME etc2 COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_etc2.py)
+    set_tests_properties(etc2 PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
     add_test(NAME pack_textures COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pack_textures.py)
     set_tests_properties(pack_textures PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
     add_test(NAME atlas COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_atlas.py)

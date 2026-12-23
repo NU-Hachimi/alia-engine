@@ -1,8 +1,8 @@
 # 纹理
 
 > **规划定于 2026-11-04**（用户确认：按 T1 → T2 → T3 的顺序，默认 `nearest` 过滤；T3 再分成 a → b → c → d，读回材质、`load_assets`、
-> 引擎自带 etcpak 也是那天定的）。**T1、T2、T3a、T3b、T3d 已经做了**（main 上，还没发布；T3d 在 2026-12-22 提到 T3c 前面，扩成公告板和
-HD-2D 精灵，和 T3b 的图集一起测）；T3c 是计划，做的时候按这里来，改了计划就改这份文档。
+> 引擎自带 etcpak 也是那天定的）。**T1–T3 都做了**（main 上，还没发布）：T3d 在 2026-12-22 提到 T3c 前面，扩成公告板和
+HD-2D 精灵，和 T3b 的图集一起测；T3c（ETC2）2026-12-23 做完。
 
 引擎原来没有纹理：材质只有调色板色和顶点色，网格没有 UV，HUD 只能画矩形、文字和相机画面。下面把用到纹理的几件事放在一起规划：
 图片（相册、照片、截图）、带纹理的材质、相机画面当纹理、HUD 里的图片和以后的精灵（E7）、公告板粒子。它们共用同一个"纹理"对象。
@@ -92,7 +92,7 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 - **释放**：`tex.destroy()`、`e.destroy_material(id)`、`e.destroy_mesh(id)`，和代码里建的一样。
 - 测试：`tests/test_pack_textures.py`。
 
-## 5. 图集（T3b，已做）、公告板和 HD-2D 精灵（T3d，已做）、压缩（T3c，计划）
+## 5. 图集（T3b）、ETC2 压缩（T3c）、公告板和 HD-2D 精灵（T3d），都已做
 
 - **图集（T3b，2026-12-22）**：打包时把小图拼成一张纹理，纹理条目后面带一张区域表（`formats.md` 类型 4）。
   ```python
@@ -109,13 +109,36 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
     所以引擎读材质不用改，旧引擎读这样的包也对。名字本身就是一个纹理的（`import_glb` 的 `crate/wood`）还是那个纹理。
   - **游戏读区域**：`tex.regions` → `{名字: (u0, v0, u1, v1)}`（0..1，左上角原点），直接给 `hud_image(tex, ..., src=tex.regions["heart"])`
     或者材质的 `uv_rect`（换一帧：`m.uv_rect = tex.regions["walk2"]`，再 `update_material`）。没有区域的纹理是 `{}`。
-  - **排法**：宽是 2 的幂、高是 4 的倍数（以后 ETC2 要 4×4 的块），按面积最小，最大 2048；每张小图四周重复自己边上的像素 `padding` 圈
+  - **排法**：宽是 2 的幂、高是 4 的倍数（ETC2 的 4×4 块），按面积最小，最大 2048；每张小图四周重复自己边上的像素 `padding` 圈
     （默认 1，开 mipmap 时 4），线性过滤和小的 mip 级不会混进旁边的图。同样的输入总是同样的字节。
   - **图集的区域不能平铺**（`repeat` 平铺的是整张纹理）：要平铺的纹理单独放。
   - 和 E7 的 2D、精灵、九宫格一起用。测试：`tests/test_atlas.py`。
-- **ETC2 压缩（T3c）**：GLES 3.0 必有，板子不支持 BC。显存和带宽是 RGBA8 的 1/4（RGBA）到 1/8（RGB）。打包时压缩：编码器用 etcpak（BSD，C++），
-  源码放进 `third_party/`，和引擎一起在运行时镜像里编成打包工具用的小程序（不用系统侧改镜像）。纹理条目加一个格式值；mipmap 也在打包时做好。
-  PC 上的 GL 一般也能读 ETC2（模拟器、测试照常）。`load_texture` 的 PNG / JPEG 路径不变。
+- **ETC2 压缩（T3c，2026-12-23）**：GLES 3.0 必有，板子不支持 BC。显存和带宽是 RGBA8 的 1/8（RGB，一个 4×4 块 8 字节）或 1/4
+  （RGBA，alpha 用 EAC，16 字节）。打包时压缩，加载时原样上传（`glCompressedTexSubImage2D`），不用解码。
+  ```toml
+  [[assets.pack]]
+  out = "assets/props.apak"
+  glb = ["pipeline/models/*.glb"]
+  options = { compress = "etc2", mipmaps = true }   # png、atlas、glb 的纹理都行（源图要是 PNG）
+  ```
+  ```python
+  add_png(w, "pipeline/wood.png", compress="etc2")              # alia_import：add_png、add_atlas、import_glb 都有 compress
+  fmt, levels = ae.encode_etc2(width, height, rgba, alpha=None, mipmaps=False)   # 编码器本身（打包工具调它）
+  w.add_compressed_texture("wood", width, height, fmt, levels)  # PackWriter：已经压好的
+  tex.format, tex.gpu_bytes                                     # 'rgba8' / 'etc2' / 'etc2a'；显存（含 mip）
+  ```
+  - **编码器**是 etcpak（BSD-3，只拿了它的块编码器，原样放在 `third_party/etcpak/`），编进引擎的 Python 模块（`ae.encode_etc2`）：
+    `alia assets` 本来就在运行时镜像里、带着引擎模块跑，所以不用另编小程序，系统侧的镜像也不用改。编码在 C++ 里、不占 GIL，
+    1024×1024 约 60 ms（mip 链再加 10 ms）。同样的图总是同样的字节。
+  - **RGB 还是 RGBA** 自动看图里有没有不透明以外的像素；`CUTOUT` 和 `BLEND` 都能用 RGBA 的 alpha。
+  - **mipmap 在打包时做好**（压缩纹理不能让 GPU 生成）：每级是上一级的 2×2 平均，按 alpha 加权（透明像素的颜色不会把镂空的边染黑）。
+  - **存的时候已经是 GL 的行序**（最下面一行在前），引擎一个字节不改地上传；宽高不用是 4 的倍数（右边、上边不满的块补边上的像素）。
+  - **压缩的图集**把每张小图连同 padding 对齐到整块（`add_atlas(..., compress=)` 自动）：一个块里不会有两张图，不会互相渗色。
+  - 压缩的纹理不能 `update()`（ValueError），最大 2048。`load_texture` 的 PNG / JPEG 路径不变（游戏运行时加载的图不压缩）。
+  - **什么时候用**：手绘、照片、glTF 模型的贴图几乎看不出区别（省 7/8 显存）。**像素画不要压**：ETC2 一个 4×4 块只有两种基色加亮度变化，
+    块里有硬边和好几种颜色时会糊（沙盒的硬币描边会变色），所以默认不压，按包选。
+  - 包格式：纹理条目的 format 1（RGB）/ 2（RGBA），后面是各级的块（`formats.md` 类型 4）。PC 上 GLES 3 的驱动都能读（测试、模拟器照常）。
+    测试：`tests/test_etc2.py`（编码、方向、颜色、镂空、mip、不满的块、图集对齐、坏包、`alia assets`）。
 - **公告板和 HD-2D 精灵（T3d，2026-12-22）**：像素画的精灵放在 3D 世界里（HD-2D），画的时候转向相机。原计划只做"公告板粒子"
   （方片 + 默认的软边圆，加法混合）；提前做时扩成任何实例都能当公告板，粒子只是其中一种。
   ```python
@@ -159,9 +182,9 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 | T3a ✅ | 资源包里的纹理（`load_assets`）、材质按名字引用纹理、`e.material(id)`、mipmap | 手绘资产 |
 | T3b ✅ | 图集（`add_atlas`、`atlas = {...}`、材质写 `图集/区域`、`tex.regions`） | UI、精灵、E7 的 2D |
 | T3d ✅ | 公告板（`upright` / `full`）、每个实例的 `uv_rect`、`kit.sprite` / `frames` / `Flipbook`、公告板粒子、`AlphaMode.ADD`、`kit.glow_texture`（2026-12-22 提前） | HD-2D 精灵、火花、烟、光晕 |
-| T3c | ETC2 压缩 | 纹理多的正式游戏 |
+| T3c ✅ | ETC2 压缩（`compress = "etc2"`、`ae.encode_etc2`、`add_compressed_texture`、`tex.format` / `gpu_bytes`） | 纹理多的正式游戏 |
 
 每一步都在 main 上，只加不改；发布时（和其他库一起）写进 api.md。
 
 导入外部美术（glTF、PNG、`alia assets`）是另一条线，见 `docs/import.md`：I1 已经做了，T3b 的图集和 T3c 的 ETC2 都接在它的
-`alia assets` 上；I2（节点层级、插件构建、预算）排在最后、T3c 之后（2026-12-22 定），因为预算要按 ETC2 的真实大小算。
+`alia assets` 上；I2（节点层级、插件构建、预算）排在最后、T3c 之后（2026-12-22 定），因为预算要按 ETC2 的真实大小算：`tex.gpu_bytes` 就是那个大小。

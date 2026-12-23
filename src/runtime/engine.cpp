@@ -223,12 +223,13 @@ bool Engine::load_assets(const asset::Pack& pack, const std::string& where, bool
         decoded.push_back(std::async(std::launch::async, [d = d]() {
             Image img;
             std::string err;
+            if (d.format != 0) return std::pair{Image{}, std::string()};  // ETC2: uploaded as it is
             if (!decode_image(d.data, d.size, &img, &err)) return std::pair{Image{}, err};
             return std::pair{shrink(img, kMaxTextureSide), std::string()};
         }));
     for (size_t i = 0; i < texs.size(); i++) {
         auto [img, err] = decoded[i].get();
-        if (img.empty()) {
+        if (img.empty() && texs[i].second.format == 0) {
             *error = err;
             for (size_t k = i + 1; k < texs.size(); k++) decoded[k].wait();
             return fail(texs[i].first->name);
@@ -238,7 +239,8 @@ bool Engine::load_assets(const asset::Pack& pack, const std::string& where, bool
         for (const asset::TextureData::Region& g : d.regions)  // of the stored size: a scaled-down image keeps them
             textures_[id].info.regions[g.name] = {float(g.x) / d.width, float(g.y) / d.height,
                                                   float(g.x + g.w) / d.width, float(g.y + g.h) / d.height};
-        upload(id, textures_[id], img);
+        if (d.format) upload_etc2(id, textures_[id], d);
+        else upload(id, textures_[id], img);
         a.textures[texs[i].first->name] = id;
     }
     for (const asset::Entry& entry : pack.entries()) {
@@ -373,6 +375,19 @@ void Engine::hud_image(uint32_t id, float x, float y, float w, float h, bool fit
     if (it == textures_.end() || !it->second.handle) return;
     const TextureInfo& i = it->second.info;
     push_image(std::move(c), it->second.handle, i.width, i.height, i.linear, fit);
+}
+
+void Engine::upload_etc2(uint32_t id, Tex& t, const asset::TextureData& d) {
+    std::vector<std::vector<uint8_t>> levels;
+    size_t bytes = 0;
+    for (const auto& l : d.levels) levels.emplace_back(l.data, l.data + l.size), bytes += l.size;
+    t.handle = dev_->create_texture({d.width, d.height, d.format == 2 ? rhi::Format::Etc2Rgba : rhi::Format::Etc2Rgb,
+                                     t.info.linear ? rhi::Filter::Linear : rhi::Filter::Nearest, nullptr,
+                                     t.info.repeat ? rhi::Wrap::Repeat : rhi::Wrap::Clamp, levels.size() > 1, &levels});
+    t.info.width = d.width, t.info.height = d.height, t.info.ready = true, t.info.error.clear();
+    t.info.format = d.format, t.info.compressed_bytes = bytes;
+    texture_bytes_ += t.info.gpu_bytes();
+    pipeline_.bind_texture(id, t.handle, t.info.linear);
 }
 
 void Engine::upload(uint32_t id, Tex& t, const Image& img) {
@@ -539,6 +554,10 @@ bool Engine::update_texture(uint32_t id, const uint8_t* rgba, size_t size, std::
         return false;
     }
     const TextureInfo& i = it->second.info;
+    if (i.format) {
+        *error = "update: a compressed (ETC2) texture can't be changed";
+        return false;
+    }
     if (size != size_t(i.width) * i.height * 4) {
         *error = "update: width * height * 4 bytes of RGBA";
         return false;
@@ -555,6 +574,10 @@ bool Engine::update_texture_rect(uint32_t id, int x, int y, int w, int h, const 
         return false;
     }
     const TextureInfo& i = it->second.info;
+    if (i.format) {
+        *error = "update: a compressed (ETC2) texture can't be changed";
+        return false;
+    }
     if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > i.width || y + h > i.height) {
         *error = "update: the rect must lie inside the texture";
         return false;

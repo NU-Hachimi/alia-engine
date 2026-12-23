@@ -10,7 +10,7 @@ Alia Pad 掌机的游戏引擎：一个轻量的 C++ 运行时，针对 UNO Q �
 
 ## 构建和运行（PC）
 
-依赖：CMake ≥ 3.24、clang（或 gcc）、Ninja、SDL3、EGL、GLES 3（Arch：`sdl3`、`mesa`/`libglvnd`），Python 3.13（和板子同一版本；用 `-DALIA_PYTHON=...` 换，`-DALIA_WITH_PYTHON=OFF` 不编 Python 模块）。第三方库（stb、glm、nanobind）随仓库提供，静态编译。
+依赖：CMake ≥ 3.24、clang（或 gcc）、Ninja、SDL3、EGL、GLES 3（Arch：`sdl3`、`mesa`/`libglvnd`），Python 3.13（和板子同一版本；用 `-DALIA_PYTHON=...` 换，`-DALIA_WITH_PYTHON=OFF` 不编 Python 模块）。第三方库（stb、glm、nanobind、EnTT、etcpak 的 ETC2 编码器）随仓库提供，静态编译。
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang

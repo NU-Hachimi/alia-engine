@@ -166,7 +166,11 @@ public:
         // An atlas's named parts (docs/textures.md T3b): u0, v0, u1, v1 (0..1, top-left origin), ready for a
         // material's uv_rect or hud_image's src. Empty for other textures.
         std::map<std::string, std::array<float, 4>> regions;
-        size_t gpu_bytes() const { return size_t(width) * height * 4 * (mipmaps ? 4 : 3) / 3; }
+        uint8_t format = 0;          // 0 RGBA8; 1 ETC2 RGB, 2 ETC2 RGBA (from a pack, docs/textures.md T3c)
+        size_t compressed_bytes = 0;  // ETC2: all its levels
+        size_t gpu_bytes() const {
+            return format ? compressed_bytes : size_t(width) * height * 4 * (mipmaps ? 4 : 3) / 3;
+        }
     };
     // A file relative to the cart's content/ (asset::content_path), whole.
     static bool read_content(const std::string& path, std::vector<uint8_t>* out, std::string* error);
@@ -178,7 +182,7 @@ public:
     bool update_texture_rect(uint32_t id, int x, int y, int w, int h, const uint8_t* rgba, size_t size, std::string* error);
     void destroy_texture(uint32_t id);
     const TextureInfo* texture_info(uint32_t id) const;
-    size_t texture_bytes() const { return texture_bytes_; }  // RGBA8 on the GPU, all textures
+    size_t texture_bytes() const { return texture_bytes_; }  // on the GPU, all textures (RGBA8 or ETC2)
     // A texture in a HUD box (the same rules as hud_lens); src: the part of it (0..1, top-left origin).
     // Nothing while it isn't loaded.
     void hud_image(uint32_t texture, float x, float y, float w, float h, bool fit, uint32_t color,
@@ -227,6 +231,7 @@ private:
     uint32_t next_texture_ = 1;
     size_t texture_bytes_ = 0;
     void upload(uint32_t id, Tex& t, const Image& img);
+    void upload_etc2(uint32_t id, Tex& t, const asset::TextureData& d);
     uint32_t new_texture(TextureOptions opts);
     bool load_assets(const asset::Pack& pack, const std::string& where, bool with_rigs, Assets* out, std::string* error);
     struct Composite {

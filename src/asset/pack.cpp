@@ -1,9 +1,12 @@
 #include "asset/pack.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+
+#include "asset/etc2.hpp"
 
 namespace alia::asset {
 namespace {
@@ -180,12 +183,24 @@ bool Pack::read_texture(const Entry& e, TextureData* out, std::string* error) co
     r.u16();
     t.size = r.u32();
     if (!r.ok || !r.need(t.size)) return fail(error, e.name + ": truncated texture");
-    if (t.format != 0) return fail(error, e.name + ": unknown texture format " + std::to_string(t.format));
+    if (t.format > 2) return fail(error, e.name + ": unknown texture format " + std::to_string(t.format));
     if (t.width == 0 || t.height == 0) return fail(error, e.name + ": bad texture size");
     t.linear = flags & 1;
     t.repeat = flags & 2;
     t.mipmaps = flags & 4;
     t.data = bytes_.data() + e.offset + r.at;
+    if (t.format != 0) {  // ETC2: u8 levels; per level u32 size, the blocks (each the size its width and height need)
+        Reader l{t.data, t.size};
+        const int n = l.u8(), want = t.mipmaps ? mip_levels(t.width, t.height) : 1;
+        if (!l.ok || n != want) return fail(error, e.name + ": ETC2 levels " + std::to_string(n) + ", not " + std::to_string(want));
+        for (int i = 0; i < n; i++) {
+            const size_t size = l.u32();
+            const size_t need = etc2_level_bytes(std::max(1, t.width >> i), std::max(1, t.height >> i), Etc2(t.format));
+            if (!l.ok || size != need || !l.need(size)) return fail(error, e.name + ": bad ETC2 level " + std::to_string(i));
+            t.levels.push_back({t.data + l.at, size});
+            l.at += size;
+        }
+    }
     if (flags & 8) {  // an atlas: its regions after the image
         r.at += t.size;
         const uint16_t n = r.u16();
