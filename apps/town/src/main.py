@@ -53,6 +53,8 @@ TILE = {"plaster": 2.0, "brick": 1.6, "roof": 1.4, "wood": 1.2, "stone": 1.2, "c
         "bark": 1.0, "glass": None, "door": None}
 CARDS = ("leaves", "fir", "bush", "tuft", "flower_red", "flower_yellow", "flower_violet")
 # the flat look: the palette colour of a textured part that is white (untinted) when textured
+# the palette's GLOW_ colours are lights (the lamps' lanterns): self-lit, no sun shading, in every look
+GLOWS = {P.GLOW_YELLOW, P.GLOW_CYAN, P.GLOW_LIME, P.GLOW_PINK}
 FLAT_OF = {"door": P.BROWN, "brick": P.CORAL, "glass": P.SKY, "bark": P.BROWN, "grass": P.GRASS, "cobble": P.STONE}
 
 
@@ -223,7 +225,9 @@ class Style:
         key = (tex, colour, cutout)
         if key not in self.cache:
             M = ae.Material
-            if tex is None:
+            if tex is None and colour in GLOWS:
+                m = M(shading=ae.Shading.UNLIT, palette_index=colour, emissive=1.0)
+            elif tex is None:
                 m = M(color=ae.ColorSource.PALETTE, palette_index=colour)
             else:
                 m = M(color=ae.ColorSource.TEXTURE, texture=self.texture(tex, colour))
@@ -245,7 +249,7 @@ def _cross(a, b):
 
 class Geo:
     """Triangles with a palette colour and a texture name each (None: the colour alone), built up from parts. As a
-    mesh: flat (no textures: one part, the triangles' palette colours) or textured (one part per texture and colour,
+    mesh: flat (no textures: the triangles' palette colours, a self-lit part for the GLOWS) or textured (one part per texture and colour,
     uv planar: tiled at TILE metres a repeat, or stretched over the face)."""
 
     def __init__(self):
@@ -367,13 +371,27 @@ class Geo:
     def triangles(self):
         return len(self.tris)
 
+    _glow = {}
+
+    @staticmethod
+    def glow_material(e):
+        """Self-lit, the mesh's own colours (one for every flat mesh)."""
+        if id(e) not in Geo._glow:
+            Geo._glow[id(e)] = e.create_material(ae.Material(shading=ae.Shading.UNLIT, emissive=1.0))
+        return Geo._glow[id(e)]
+
     def mesh(self, e, style=None):
         """flat (style None): palette colours, textures ignored; else a part per (texture, colour) in `style`."""
         if style is None:
-            pos = array("f", [c for v in self.p for c in v]).tobytes()
-            return e.create_mesh(ae.Mesh(pos, array("H", range(len(self.p))).tobytes(),
+            # the lights last, as a part of their own with a self-lit material (the colours still the mesh's)
+            order = sorted(range(len(self.tris)), key=lambda t: self.tris[t][0] in GLOWS)
+            lit = sum(1 for c, _, _ in self.tris if c not in GLOWS)
+            pos = array("f", [c for t in order for v in self.p[3 * t:3 * t + 3] for c in v]).tobytes()
+            subs = [(0, lit, 0)] + ([(lit, len(order) - lit, Geo.glow_material(e))] if lit < len(order) else [])
+            return e.create_mesh(ae.Mesh(pos, array("H", range(3 * len(order))).tobytes(),
                                          tri_palette=bytes(FLAT_OF.get(t, c) if c == P.WHITE else c
-                                                           for c, t, _ in self.tris)))
+                                                           for c, t, _ in (self.tris[k] for k in order)),
+                                         submeshes=subs))
         order = sorted(range(len(self.tris)), key=lambda t: (str(self.tris[t][1]), self.tris[t][0], self.tris[t][2]))
         p, uv, subs = [], [], []
         for t in order:
