@@ -5,17 +5,20 @@ and the camera's state, mode and frame rate. Run from apps/camera/ (docs/project
     alia run                                     on the PC: no camera service there yet ("unavailable")
 
 Screenshots are the system's (its screenshot key puts what is on the screen into the system album). The photo mode
-is the game's own, as in other games: entering it changes nothing on the screen, the game holds still, its
-settings (hide the HUD, hide the objects) show on the screen as they are changed, the shutter takes exactly what is
-on the screen (without the photo mode's own panel), and leaving puts everything back as it was. Photos go into the
+is the game's own, as in other games: entering it changes nothing on the screen and the game goes on (or holds
+still: a setting), its settings (hide the HUD, hide the objects, still / moving) show on the screen as they are
+changed, the shutter takes exactly what is on the screen (without the photo mode's own panel), and leaving puts
+everything back as it was. Photos go into the
 cart's saves as photo-N.png (the system's "save to album" isn't there yet) and the album here shows them.
 
 Controls:
     Y (west)       photo mode
       L1             HUD shown / hidden
       R1             objects shown / hidden
+      X (north)      the game moving / still
       A (east)       the shutter
       B (south)      back (the settings end with the photo mode)
+    A (east)       the cube's material: orange / black / glass / half see-through / additive
     B (south)      background: cover / fit / off (with off, a viewfinder box instead)
     START          close the camera / open it again
     X (north)      the album: the photos (src/album.py)
@@ -36,6 +39,14 @@ from album import Album  # noqa: E402
 WHITE, DIM, SHADOW = 0xFFFFFFFF, 0xC0C8D0FF, 0x000000C0
 BACKGROUNDS = ("cover", "fit", "off")
 FLASH = 0.12  # s of white after the shutter
+# the cube's looks: (name, Material fields). The blended ones are drawn after the opaque ones, over the camera image
+LOOKS = (
+    ("ORANGE", dict(palette_index=kit.pal.ORANGE)),
+    ("BLACK", dict(palette_index=kit.pal.BLACK)),
+    ("GLASS", dict(palette_index=kit.pal.SKY, alpha_mode=ae.AlphaMode.BLEND, opacity=0.3)),
+    ("HALF", dict(palette_index=kit.pal.ORANGE, alpha_mode=ae.AlphaMode.BLEND, opacity=0.6)),
+    ("ADDITIVE", dict(palette_index=kit.pal.ORANGE, alpha_mode=ae.AlphaMode.ADD, opacity=0.8)),
+)
 
 
 class PhotoMode:
@@ -44,13 +55,19 @@ class PhotoMode:
     def __init__(self):
         self.hud = True       # the game's HUD shown
         self.objects = True   # the 3D objects shown
+        self.moving = True    # the game goes on (False: it holds still)
         self.shutter = 0      # 1: asked for, the next frame is drawn without the panel; 2: that frame is on the screen
         self.flash_until = 0.0
 
 
 class Game:
     def init(self, e):
-        self.cube = e.world.spawn(e.create_mesh(kit.box(1.2, 1.2, 1.2, kit.pal.ORANGE)), position=(0, 2, 5))
+        # one mesh per look (palette_index is baked into the mesh), the cube's mesh swapped
+        # (the colour given to the box too: a material's palette_index 0, black, means "the mesh's colours")
+        self.looks = [e.create_mesh(kit.box(1.2, 1.2, 1.2, m["palette_index"], material=e.create_material(ae.Material(**m))))
+                      for _, m in LOOKS]
+        self.look = 0
+        self.cube = e.world.spawn(self.looks[0], position=(0, 2, 5))
         e.world.camera.position, e.world.camera.yaw = (0, 2, 0), 0.0
         self.background = 0
         # carry on after what's saved already (a relaunch must not write over photo-1)
@@ -69,8 +86,11 @@ class Game:
             return
         if self.photo:
             self.photo_step(i)
+            if self.photo and self.photo.moving:
+                self.tick(i, dt)
         else:
             self.play_step(e, i, dt)
+            self.tick(i, dt)
         self.cube.visible = self.photo is None or self.photo.objects
         e.frame.lens_background = BACKGROUNDS[self.background]
         # the camera's frame rate, from its sequence numbers
@@ -88,8 +108,9 @@ class Game:
         if i.pressed & ae.WEST:
             self.photo, self.note = PhotoMode(), ""
             return
-        self.cube.yaw += (0.6 + i.lx * 3) * dt  # the game: the cube turns (it holds still in the photo mode)
-        self.cube.pitch += i.ly * 3 * dt
+        if i.pressed & ae.EAST:
+            self.look = (self.look + 1) % len(LOOKS)
+            self.cube.mesh = self.looks[self.look]
         if i.pressed & ae.SOUTH:
             self.background = (self.background + 1) % len(BACKGROUNDS)
         if i.pressed & ae.START:
@@ -97,6 +118,11 @@ class Game:
                 e.lens.open()
             else:
                 e.lens.close()
+
+    def tick(self, i, dt):
+        """The game: the cube turns (the left stick turns it more)."""
+        self.cube.yaw += (0.6 + i.lx * 3) * dt
+        self.cube.pitch += i.ly * 3 * dt
 
     def photo_step(self, i):
         p = self.photo
@@ -109,6 +135,8 @@ class Game:
             p.hud = not p.hud
         if i.pressed & ae.R1:
             p.objects = not p.objects
+        if i.pressed & ae.NORTH:
+            p.moving = not p.moving
         if i.pressed & ae.EAST:
             p.shutter = 1
 
@@ -160,7 +188,7 @@ class Game:
                          f"{'ZERO COPY' if cam.zero_copy else 'COPIED'}", WHITE, 1, SHADOW)
         e.hud_text(4, 13, cam.message or f"background {BACKGROUNDS[self.background]}", DIM, 1)
         e.hud_text(4, h - 22, self.note, WHITE, 1, SHADOW)
-        e.hud_text(4, h - 11, "Y: PHOTO MODE  B: BACKGROUND  X: ALBUM  START: CAMERA", DIM, 1, SHADOW)
+        e.hud_text(4, h - 11, f"Y: PHOTO MODE  A: MATERIAL {LOOKS[self.look][0]}  B: BACKGROUND  X: ALBUM  START: CAMERA", DIM, 1, SHADOW)
 
     def panel(self, e):
         """The photo mode's own panel: never in a photo (the frame after the shutter is drawn without it)."""
@@ -175,7 +203,8 @@ class Game:
         x, y = w / 2 - 150, h - 72  # above the game's bottom lines
         e.hud_rect(x, y, 300, 34, 0x000000B0)
         e.hud_text(x + 8, y + 4, "PHOTO MODE", WHITE, 1, SHADOW)
-        e.hud_text(x + 8, y + 15, f"L1 HUD {on(p.hud)}   R1 OBJECTS {on(p.objects)}", DIM, 1, SHADOW)
+        e.hud_text(x + 8, y + 15, f"L1 HUD {on(p.hud)}  R1 OBJECTS {on(p.objects)}  X {'MOVING' if p.moving else 'STILL'}",
+                   DIM, 1, SHADOW)
         e.hud_text(x + 8, y + 26, "A: SHUTTER   B: BACK", DIM, 1, SHADOW)
 
 

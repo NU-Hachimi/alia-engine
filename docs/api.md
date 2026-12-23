@@ -533,7 +533,7 @@ kit.pal.RED, kit.pal.GRASS, ...        # 默认调色板的索引（网格、tin
 - `kit.pal` 只对默认调色板有意义：`set_palette` 换的是颜色，名字还是这些编号。名字按编号（`src/render/handheld.hpp` 的 `kDefaultPalette`）：`BLACK WHITE LIGHT_GREY GREY DARK_GREY CHARCOAL`（0–5）、`RED ORANGE YELLOW LIME GREEN TEAL`（6–11）、`BLUE NAVY VIOLET MAGENTA PINK BROWN`（12–17）、`TAN CREAM GRASS FOREST STONE SLATE`（18–23）、`SKY DUSK_BLUE GLOW_YELLOW CORAL GLOW_CYAN GLOW_LIME`（24–29）、`GLOW_PINK NEAR_WHITE`（30–31）。
 - 随机数用 Python 的 `random.Random(seed)`，kit 不另外包。
 
-- 形状都可以给 `material=`（一份 `create_material` 的 id）：整个网格用这个材质，颜色是材质的 `palette_index`。默认材质是平直着色（掌机的棱角感）；要圆滑的球给 `Shading.SMOOTH`，发光的给 `UNLIT` 或自发光（§2）。
+- 形状都可以给 `material=`（一份 `create_material` 的 id）：整个网格用这个材质，颜色是材质的 `palette_index`（它是 0 的话用形状的 `colour`：黑色要把 `colour` 也给成 `kit.pal.BLACK`）。默认材质是平直着色（掌机的棱角感）；要圆滑的球给 `Shading.SMOOTH`，发光的给 `UNLIT` 或自发光（§2）。
 - `box` 的 `centre` 决定原点在哪：`centre=(0, h / 2, 0)` 原点在底面（放在地上），`(0, -l / 2, 0)` 原点在顶上（四肢挂在关节上）。
 - `Terrain` 的 `colours` 是 (低处, 高处) 两个索引，按中间高度分；或者一个函数 `(x, y, z) -> 索引`，每格一次。`t.node` 是它的物体，`t.height(x, z)` 就是 `world.ground_height`。`height` 可以是任何函数：`kit.hills`、自己写的，或者 `lambda x, z: 0.0`（平地，也是默认）。
 - `environment` 只改 `e.frame` 里的这些：`sky_top`、`sky_horizon`、`fog_color`、`fog_near`、`fog_full`、`ground_fog`、`sun.travel`/`ambient`/`diffuse`、`character.ambient`/`diffuse`；之后再改哪个字段都行。预设的值在 `kit.ENVIRONMENTS`。**引擎没有点光源**：只有太阳和角色光两盏方向光；灯笼、火把这类用自发光材质，看起来亮（§2）。
