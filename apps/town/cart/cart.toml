@@ -1,0 +1,20 @@
+# The town stress scene as a cart: `tools/alia.py cart` in apps/town/ (docs/project.md).
+[cart]
+id          = "pad.alia.engine.town"
+title       = "Engine Town"
+version     = "0.1.0"
+publisher   = "Alia Engine (dev cart)"
+description = "alia-engine stress scene: a generated town with houses, trees, billboards, lamps and walking NPCs, with live draw and CPU figures."
+
+[locale.zh]
+title = "引擎小镇"
+
+[runtime]
+type  = "python"
+entry = "main.py"
+
+[display]
+render = "640x360"
+
+[input]
+uses = ["gamepad"]

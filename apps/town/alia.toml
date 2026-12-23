@@ -1,0 +1,7 @@
+# Town: a stress scene (src/main.py): how much of a full scene the board draws at 60 Hz. An alia-engine project
+# (docs/project.md).
+[game]
+name = "town"
+
+[engine]
+version = ">=0.1, <1"
