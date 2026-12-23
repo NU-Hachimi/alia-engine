@@ -214,6 +214,9 @@ bool Engine::load_assets(const asset::Pack& pack, const std::string& where, bool
         }
         const asset::TextureData& d = texs[i].second;
         const uint32_t id = new_texture({d.linear, d.repeat, d.mipmaps});
+        for (const asset::TextureData::Region& g : d.regions)  // of the stored size: a scaled-down image keeps them
+            textures_[id].info.regions[g.name] = {float(g.x) / d.width, float(g.y) / d.height,
+                                                  float(g.x + g.w) / d.width, float(g.y + g.h) / d.height};
         upload(id, textures_[id], img);
         a.textures[texs[i].first->name] = id;
     }

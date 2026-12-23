@@ -90,13 +90,20 @@ Meshes are named, not stored: the engine resolves them against the meshes loaded
 ```
 u16 width  u16 height           from the image's header (the writer reads it)
 u8 format                       0: a PNG or JPEG file as it was given, decoded when the pack is loaded
-u8 flags                        bit 0 linear filter (else nearest), bit 1 repeat (else clamp), bit 2 mipmaps
+u8 flags                        bit 0 linear filter (else nearest), bit 1 repeat (else clamp), bit 2 mipmaps,
+                                bit 3 an atlas: a region table follows the file's bytes
 u16 0
 u32 size, then the file's bytes
+flags bit 3: u16 regions; per region: u16 name length  name (UTF-8, no '/')  u16 x  u16 y  u16 w  u16 h
+                                      (pixels of the stored image, top-left origin)
 ```
 
+The region table (added 2026-12-22, docs/textures.md T3b) comes after the image, so an engine from before it reads the
+texture and ignores the table. A material never names a region in the pack: the writer turns `texture="ui/heart"` into
+the atlas `ui` with the region in its `uv_rect`; the regions are there for the game (`Texture.regions`).
+
 Bigger than 2048 on the longer side is scaled down when loaded. The textures of a pack are decoded on several
-threads. Still to come in this entry: ETC2 (a new format value, docs/textures.md T3c) and an atlas's regions (T3b).
+threads. Still to come in this entry: ETC2 (a new format value, docs/textures.md T3c).
 
 **Not quantized yet.** The architecture (§1, §3) plans 16–24-byte vertices for the board's memory bandwidth.
 The E2 budget (§6.2) shows no game needs it yet (Megalith draws about a thousand triangles), and float positions

@@ -53,6 +53,11 @@ struct TextureData {
     bool linear = false, repeat = false, mipmaps = false;
     const uint8_t* data = nullptr;  // into the pack's bytes
     size_t size = 0;
+    struct Region {
+        std::string name;
+        uint16_t x = 0, y = 0, w = 0, h = 0;  // pixels of the stored image, top-left origin
+    };
+    std::vector<Region> regions;  // an atlas's named parts (flags bit 3), or empty
 };
 
 // A rigid rig (docs/formats.md type 3): bones in parent-first order, part slots, attach points

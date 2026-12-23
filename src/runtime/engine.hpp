@@ -155,6 +155,9 @@ public:
         int width = 0, height = 0;
         bool linear = false, repeat = false, mipmaps = false, ready = false;
         std::string error;
+        // An atlas's named parts (docs/textures.md T3b): u0, v0, u1, v1 (0..1, top-left origin), ready for a
+        // material's uv_rect or hud_image's src. Empty for other textures.
+        std::map<std::string, std::array<float, 4>> regions;
         size_t gpu_bytes() const { return size_t(width) * height * 4 * (mipmaps ? 4 : 3) / 3; }
     };
     // A file relative to the cart's content/ (asset::content_path), whole.

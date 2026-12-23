@@ -186,6 +186,19 @@ bool Pack::read_texture(const Entry& e, TextureData* out, std::string* error) co
     t.repeat = flags & 2;
     t.mipmaps = flags & 4;
     t.data = bytes_.data() + e.offset + r.at;
+    if (flags & 8) {  // an atlas: its regions after the image
+        r.at += t.size;
+        const uint16_t n = r.u16();
+        for (uint16_t i = 0; i < n && r.ok; i++) {
+            TextureData::Region g;
+            g.name = r.str(r.u16());
+            g.x = r.u16(), g.y = r.u16(), g.w = r.u16(), g.h = r.u16();
+            if (r.ok && (g.w == 0 || g.h == 0 || g.x + g.w > t.width || g.y + g.h > t.height))
+                return fail(error, e.name + ": region " + g.name + " outside the image");
+            t.regions.push_back(std::move(g));
+        }
+        if (!r.ok) return fail(error, e.name + ": truncated region table");
+    }
     *out = t;
     return true;
 }

@@ -10,6 +10,8 @@ a game's build scripts import it on the PC to bake their assets.
     w.add_mesh("rune", positions, indices, tri_palette=colors, submeshes=[(0, 10, ""), (10, 4, "glow")])
     w.add_texture("crate", "art/crate.png")                      # a PNG or JPEG (path or bytes), stored as it is
     w.add_material("crate", color="texture", texture="crate")    # materials name textures of the same pack
+    w.add_texture("ui", sheet_png, regions={"heart": (0, 0, 16, 16), "coin": (18, 0, 16, 16)})   # an atlas (pixels)
+    w.add_material("heart", color="texture", texture="ui/heart") # a region: the atlas, its uv_rect worked out here
     w.write("gen/meshes.apak")                                   # or w.bytes()
 
 The game loads it with alia_engine: `assets = engine.load_assets("gen/meshes.apak")` (.meshes, .materials,
@@ -29,7 +31,8 @@ _HEADER = struct.Struct("<4sHHII")   # magic, version, reserved, entry count, di
 _DIR = struct.Struct("<BBHII")       # type, flags, name length, offset, size
 _MESH = struct.Struct("<IIBBH")      # vertices, triangles, colours (bit0 palette, bit1 rgb), flags (bit0 double-sided, bit1 parts)
 _MATERIAL = struct.Struct("<BBBBfffBBHf")
-_TEXTURE = struct.Struct("<HHBBHI")  # width, height, format (0: PNG / JPEG file), flags (linear, repeat, mipmaps), 0, size
+_TEXTURE = struct.Struct("<HHBBHI")  # width, height, format (0: PNG / JPEG file), flags (linear, repeat, mipmaps, regions), 0, size
+_REGION = struct.Struct("<4H")       # x, y, w, h in pixels of the stored image
 SHADING = {"flat": 0, "smooth": 1, "unlit": 2}
 COLOR = {"palette": 0, "vertex": 1, "texture": 2}
 LIGHT = {"sun": 0, "character": 1}
@@ -65,11 +68,13 @@ class PackWriter:
     def __init__(self):
         self.entries = []  # (type, name, payload)
 
-    def add_texture(self, name, image, filter="nearest", wrap="clamp", mipmaps=False):
+    def add_texture(self, name, image, filter="nearest", wrap="clamp", mipmaps=False, regions=None):
         """A texture (docs/textures.md §4): `image` is a PNG or JPEG, a path or its bytes, stored as it is and
         decoded when the pack is loaded (at most 2048 on the longer side, bigger is scaled down). filter
         'nearest' or 'linear', wrap 'clamp' or 'repeat', mipmaps as e.load_texture. Materials of the same pack
-        name it (add_material(texture=name))."""
+        name it (add_material(texture=name)). regions: an atlas's named parts, {name: (x, y, w, h)} in pixels
+        (top-left origin); materials name one as texture="<texture>/<region>", the game reads them as
+        Texture.regions (alia_import.add_atlas makes the image and the regions from separate PNGs)."""
         if isinstance(image, str):
             with open(image, "rb") as f:
                 image = f.read()
@@ -82,7 +87,19 @@ class PackWriter:
         if any(n == name and t == TEXTURE for t, n, _ in self.entries):
             raise PackError(f"{name}: duplicate texture")
         flags = (1 if filter == "linear" else 0) | (2 if wrap == "repeat" else 0) | (4 if mipmaps else 0)
-        self.entries.append((TEXTURE, name, _TEXTURE.pack(*size, 0, flags, 0, len(image)) + image))
+        table = b""
+        if regions:
+            if len(regions) > 65535:
+                raise PackError(f"{name}: at most 65535 regions")
+            for r, (x, y, w, h) in sorted(regions.items()):
+                if not r or "/" in r or not (0 <= x and 0 <= y and 0 < w and 0 < h and x + w <= size[0] and y + h <= size[1]):
+                    raise PackError(f"{name}: region {r!r}: a name without '/', inside the {size[0]}x{size[1]} image")
+                raw = r.encode()
+                table += struct.pack("<H", len(raw)) + raw + _REGION.pack(x, y, w, h)
+            flags |= 8
+            table = struct.pack("<H", len(regions)) + table
+        # the regions come after the image: an engine from before them reads the texture and ignores them
+        self.entries.append((TEXTURE, name, _TEXTURE.pack(*size, 0, flags, 0, len(image)) + image + table))
 
     def add_material(self, name, shading="flat", color="palette", palette_index=0, light="sun", ambient=-1.0,
                      diffuse=-1.0, emissive=0.0, alpha_mode="opaque", opacity=1.0, double_sided=False, fog=True,
@@ -247,18 +264,47 @@ class PackWriter:
                 out += struct.pack("<B", len(numbers)) + b"".join(s16(k) + struct.pack("<f", v) for k, v in numbers)
         self.entries.append((RIG, name, bytes(out)))
 
+    def _regions(self):
+        """{texture: {region: (u0, v0, u1, v1)}} for the atlases of this pack."""
+        out = {}
+        for kind, name, payload in self.entries:
+            if kind == TEXTURE:
+                out[name] = texture_regions(payload)
+        return out
+
+    def _resolved(self):
+        """The entries with every material that names an atlas region (texture="ui/heart") turned into one naming
+        the atlas, its uv_rect inside the region; a name that is a texture itself stays as it is."""
+        regions, out = self._regions(), []
+        for kind, name, payload in self.entries:
+            if kind == MATERIAL and len(payload) > _MATERIAL.size:
+                (length,) = struct.unpack_from("<H", payload, _MATERIAL.size)
+                at = _MATERIAL.size + 2
+                texture = payload[at:at + length].decode()
+                atlas, _, region = texture.rpartition("/")
+                if texture and texture not in regions and region in regions.get(atlas, {}):
+                    u0, v0, u1, v1 = regions[atlas][region]
+                    a0, b0, a1, b1 = struct.unpack_from("<4f", payload, at + length)
+                    raw = atlas.encode()
+                    payload = (payload[:_MATERIAL.size] + struct.pack("<H", len(raw)) + raw
+                               + struct.pack("<4f", u0 + a0 * (u1 - u0), v0 + b0 * (v1 - v0), u0 + a1 * (u1 - u0),
+                                             v0 + b1 * (v1 - v0)))
+            out.append((kind, name, payload))
+        return out
+
     def check(self):
         """Every submesh names a material in this pack (the engine checks the same when loading), and every
-        material's texture is in it (the engine would draw it magenta)."""
-        materials = {n for t, n, _ in self.entries if t == MATERIAL}
-        textures = {n for t, n, _ in self.entries if t == TEXTURE}
-        for kind, name, payload in self.entries:
+        material's texture (or atlas region) is in it (the engine would draw it magenta)."""
+        entries = self._resolved()
+        materials = {n for t, n, _ in entries if t == MATERIAL}
+        textures = {n for t, n, _ in entries if t == TEXTURE}
+        for kind, name, payload in entries:
             if kind == MATERIAL and len(payload) > _MATERIAL.size:
                 (length,) = struct.unpack_from("<H", payload, _MATERIAL.size)
                 texture = payload[_MATERIAL.size + 2:_MATERIAL.size + 2 + length].decode()
                 if texture and texture not in textures:
-                    raise PackError(f"{name}: no texture {texture!r} in the pack")
-        for kind, name, payload in self.entries:
+                    raise PackError(f"{name}: no texture {texture!r} (nor an atlas region of that name) in the pack")
+        for kind, name, payload in entries:
             if kind != MESH or not payload[9] & 2:
                 continue
             nv, nt, mode, _, _ = _MESH.unpack_from(payload)
@@ -274,8 +320,9 @@ class PackWriter:
     def bytes(self):
         """The pack: entries sorted by (type, name), so the same input always gives the same bytes."""
         self.check()
+        entries = self._resolved()
         out, directory = bytearray(_HEADER.size), bytearray()
-        for kind, name, payload in sorted(self.entries, key=lambda e: (e[0], e[1])):
+        for kind, name, payload in sorted(entries, key=lambda e: (e[0], e[1])):
             offset = len(out)
             out += _pad4(payload)
             raw = name.encode()
@@ -286,6 +333,23 @@ class PackWriter:
     def write(self, path):
         with open(path, "wb") as f:
             f.write(self.bytes())
+
+
+def texture_regions(payload):
+    """A texture entry's atlas regions, {name: (u0, v0, u1, v1)} (0..1, top-left origin); {} without any."""
+    width, height, _, flags, _, size = _TEXTURE.unpack_from(payload)
+    if not flags & 8:
+        return {}
+    at = _TEXTURE.size + size
+    (count,), at = struct.unpack_from("<H", payload, at), at + 2
+    out = {}
+    for _ in range(count):
+        (length,) = struct.unpack_from("<H", payload, at)
+        name = payload[at + 2:at + 2 + length].decode()
+        x, y, w, h = _REGION.unpack_from(payload, at + 2 + length)
+        at += 2 + length + _REGION.size
+        out[name] = (x / width, y / height, (x + w) / width, (y + h) / height)
+    return out
 
 
 def read(data):

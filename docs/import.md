@@ -30,6 +30,7 @@ build = "pipeline/build.py:build"         # 可选：游戏自己的构建函数
 out = "assets/props.apak"
 glb = ["pipeline/models/*.glb"]           # 每个文件：import_glb，prefix = 文件名
 png = ["pipeline/textures/*.png"]         # 每个文件：add_png，名字 = 文件名
+atlas = { ui = ["pipeline/ui/*.png"] }    # 每组：add_atlas，拼成一张纹理 "ui"，文件名是区域名（docs/textures.md T3b）
 options = { colors = "palette", mipmaps = true }      # 这个包里每个文件的选项（§2）
 [assets.pack.files."pipeline/textures/floor.png"]    # 只给一个文件的
 wrap = "repeat"
@@ -45,7 +46,7 @@ wrap = "repeat"
 
 ```python
 from alia_pack import PackWriter
-from alia_import import import_glb, add_png, read_png, read_glb
+from alia_import import import_glb, add_png, add_atlas, read_png, read_glb
 
 w = PackWriter()
 names = import_glb(w, "pipeline/models/crate.glb",
@@ -59,6 +60,7 @@ names = import_glb(w, "pipeline/models/crate.glb",
                    warnings=[])           # 没带过来的东西（下表）记在这里
 # -> {"meshes": [...], "materials": [...], "textures": [...]}
 add_png(w, "pipeline/textures/wood.png", wrap="repeat")       # 一个纹理，名字是文件名（PackWriter.add_texture）
+add_atlas(w, "ui", {"heart": "pipeline/ui/heart.png"}, padding=None, filter="nearest", mipmaps=False)  # 图集（T3b）
 
 width, height, rgba = read_png("pipeline/parts/eyes.png")     # 像素（RGBA，从上往下）：自己在 CPU 上合成的时候
 scene = read_glb("pipeline/hair/bob.glb", merge=True, scale=1) # GlbScene：.meshes（数组）、.materials、.images

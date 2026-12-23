@@ -15,6 +15,7 @@ alia.toml:
     out = "assets/props.apak"
     glb = ["pipeline/models/*.glb"]           # each: alia_import.import_glb, prefix = the file's name
     png = ["pipeline/textures/*.png"]         # each: alia_import.add_png, name = the file's name
+    atlas = { ui = ["pipeline/ui/*.png"] }    # each: alia_import.add_atlas, the files' names are the regions
     options = { colors = "palette", mipmaps = true }     # for every file of this pack
     [assets.pack.files."pipeline/textures/floor.png"]   # for one file
     wrap = "repeat"
@@ -36,7 +37,8 @@ VERSION = 1
 STAMP = ".alia-assets.json"
 GLB_OPTIONS = {"prefix", "merge", "colors", "shading", "scale", "filter", "mipmaps", "palette"}
 PNG_OPTIONS = {"name", "filter", "wrap", "mipmaps"}
-PACK_KEYS = {"out", "glb", "png", "options", "files"}
+ATLAS_OPTIONS = {"filter", "mipmaps", "padding"}  # from the pack's options (and files.<atlas name>)
+PACK_KEYS = {"out", "glb", "png", "atlas", "options", "files"}
 
 
 class Fail(Exception):
@@ -62,13 +64,14 @@ class Context:
     ctx.stale(inputs, outputs)             True when an output must be made again: missing, or its inputs (paths,
                                            relative to the project) changed since it was written; always True with
                                            --force and --check
-    ctx.import_glb, ctx.add_png, ctx.read_png, ctx.read_glb      alia_import's functions
+    ctx.import_glb, ctx.add_png, ctx.add_atlas, ctx.read_png, ctx.read_glb      alia_import's functions
     ctx.warn(text)
     ctx.check     True under --check: writes are compared, not made (write only through ctx.write / write_pack)
     """
 
     import_glb = staticmethod(alia_import.import_glb)
     add_png = staticmethod(alia_import.add_png)
+    add_atlas = staticmethod(alia_import.add_atlas)
     read_png = staticmethod(alia_import.read_png)
     read_glb = staticmethod(alia_import.read_glb)
 
@@ -191,13 +194,20 @@ class Builder:
             raise Fail(f"[[assets.pack]]: needs out = \"assets/....apak\"; unknown keys {sorted(unknown)}")
         out = self.rel(os.path.join(self.root, spec["out"]))
         options, per_file = spec.get("options", {}), spec.get("files", {})
-        bad = set(options) - GLB_OPTIONS - PNG_OPTIONS
+        known = GLB_OPTIONS | PNG_OPTIONS | ATLAS_OPTIONS
+        bad = set(options) - known
         for f, o in per_file.items():
-            bad |= set(o) - GLB_OPTIONS - PNG_OPTIONS
+            bad |= set(o) - known
         if bad:
-            raise Fail(f"{out}: unknown options {sorted(bad)} (glb: {sorted(GLB_OPTIONS)}; png: {sorted(PNG_OPTIONS)})")
+            raise Fail(f"{out}: unknown options {sorted(bad)} (glb: {sorted(GLB_OPTIONS)}; png: {sorted(PNG_OPTIONS)}; "
+                       f"atlas: {sorted(ATLAS_OPTIONS)})")
         glbs, pngs = self.files(spec.get("glb", []), "glb", out), self.files(spec.get("png", []), "png", out)
-        inputs = glbs + pngs + [self.rel(x) for g in glbs for x in self.gltf_inputs(os.path.join(self.root, g))]
+        atlases = spec.get("atlas", {})
+        if not isinstance(atlases, dict):
+            raise Fail(f"{out}: atlas = {{ name = [\"pipeline/....png\", ...] }}")
+        atlas_files = {name: self.files(p, f"atlas {name}", out) for name, p in sorted(atlases.items())}
+        inputs = glbs + pngs + [f for fs in atlas_files.values() for f in fs]
+        inputs += [self.rel(x) for g in glbs for x in self.gltf_inputs(os.path.join(self.root, g))]
         key = self.key(inputs, spec)
         if not self.force and not self.check and self.fresh(out, key):
             self.report.append(f"ok    {out}")
@@ -210,6 +220,17 @@ class Builder:
             for p in pngs:
                 o = {k: v for k, v in {**options, **per_file.get(p, {})}.items() if k in PNG_OPTIONS}
                 alia_import.add_png(w, os.path.join(self.root, p), **o)
+            for name, files in atlas_files.items():
+                regions = {}
+                for f in files:
+                    region = os.path.splitext(os.path.basename(f))[0]
+                    if region in regions:
+                        raise Fail(f"{out}: atlas {name}: two files are region {region!r} ({regions[region]}, {f})")
+                    regions[region] = f
+                if not regions:
+                    continue
+                o = {k: v for k, v in {**options, **per_file.get(name, {})}.items() if k in ATLAS_OPTIONS}
+                alia_import.add_atlas(w, name, {r: os.path.join(self.root, f) for r, f in regions.items()}, **o)
             data = w.bytes()
         except (alia_import.AssetError, alia_pack.PackError, OSError) as err:
             raise Fail(f"{out}: {err}") from None

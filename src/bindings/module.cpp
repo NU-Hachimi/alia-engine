@@ -1107,6 +1107,15 @@ NB_MODULE(alia_engine, m) {
                          return !i || i->ready || !i->error.empty();
                      },
                      "Loaded or failed (then error).")
+        .def_prop_ro("regions",
+                     [](PyTexture& t) {
+                         nb::dict out;
+                         if (auto* i = t.info())
+                             for (auto& [name, r] : i->regions) out[name.c_str()] = nb::make_tuple(r[0], r[1], r[2], r[3]);
+                         return out;
+                     },
+                     "An atlas's named parts (from a pack: alia_import.add_atlas), {name: (u0, v0, u1, v1)} (0..1, "
+                     "top-left origin): a material's uv_rect, hud_image's src. {} for other textures.")
         .def_prop_ro("error", [](PyTexture& t) -> nb::object {
             auto* i = t.info();
             if (t.id == runtime::Engine::kLensTexture || (i && i->error.empty())) return nb::none();

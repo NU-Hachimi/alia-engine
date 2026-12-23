@@ -1,7 +1,7 @@
 # 纹理
 
 > **规划定于 2026-11-04**（用户确认：按 T1 → T2 → T3 的顺序，默认 `nearest` 过滤；T3 再分成 a → b → c → d，读回材质、`load_assets`、
-> 引擎自带 etcpak 也是那天定的）。**T1、T2、T3a 已经做了**（main 上，还没发布）；T3b–d 是计划，做的时候按这里来，改了计划就改这份文档。
+> 引擎自带 etcpak 也是那天定的）。**T1、T2、T3a、T3b 已经做了**（main 上，还没发布）；T3c–d 是计划，做的时候按这里来，改了计划就改这份文档。
 
 引擎原来没有纹理：材质只有调色板色和顶点色，网格没有 UV，HUD 只能画矩形、文字和相机画面。下面把用到纹理的几件事放在一起规划：
 图片（相册、照片、截图）、带纹理的材质、相机画面当纹理、HUD 里的图片和以后的精灵（E7）、公告板粒子。它们共用同一个"纹理"对象。
@@ -91,11 +91,27 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 - **释放**：`tex.destroy()`、`e.destroy_material(id)`、`e.destroy_mesh(id)`，和代码里建的一样。
 - 测试：`tests/test_pack_textures.py`。
 
-## 5. 图集、压缩、公告板粒子（T3b–d，计划）
+## 5. 图集（T3b，已做）、压缩、公告板粒子（T3c–d，计划）
 
-- **图集（T3b）**：打包时把小图拼成一张（`w.add_atlas("ui", {"heart": "art/heart.png", ...})`），纹理条目后面带一张区域表；材质写
-  `texture="ui/heart"`，引擎把区域算进 `uv_rect`；HUD 用 `e.hud_image(tex, ..., src=tex.regions["heart"])`。小图之间留边（`nearest`、
-  mipmap 不串色）。和 E7 的 2D、精灵、九宫格一起用。
+- **图集（T3b，2026-12-22）**：打包时把小图拼成一张纹理，纹理条目后面带一张区域表（`formats.md` 类型 4）。
+  ```python
+  from alia_import import add_atlas
+  uv = add_atlas(w, "ui", {"heart": "art/heart.png", "coin": "art/coin.png"})   # -> {区域: (u0, v0, u1, v1)}
+  w.add_material("heart", color="texture", texture="ui/heart")                  # 一个区域的材质
+  ```
+  ```toml
+  [[assets.pack]]                                  # alia assets 里一样（docs/import.md §1）
+  out = "assets/ui.apak"
+  atlas = { ui = ["pipeline/ui/*.png"] }           # 文件名就是区域名
+  ```
+  - **材质写 `texture="图集/区域"`**：打包工具（`PackWriter`）在写包时把它换成图集本身，`uv_rect` 换成区域（材质自己的 `uv_rect` 算在区域里面）。
+    所以引擎读材质不用改，旧引擎读这样的包也对。名字本身就是一个纹理的（`import_glb` 的 `crate/wood`）还是那个纹理。
+  - **游戏读区域**：`tex.regions` → `{名字: (u0, v0, u1, v1)}`（0..1，左上角原点），直接给 `hud_image(tex, ..., src=tex.regions["heart"])`
+    或者材质的 `uv_rect`（换一帧：`m.uv_rect = tex.regions["walk2"]`，再 `update_material`）。没有区域的纹理是 `{}`。
+  - **排法**：宽是 2 的幂、高是 4 的倍数（以后 ETC2 要 4×4 的块），按面积最小，最大 2048；每张小图四周重复自己边上的像素 `padding` 圈
+    （默认 1，开 mipmap 时 4），线性过滤和小的 mip 级不会混进旁边的图。同样的输入总是同样的字节。
+  - **图集的区域不能平铺**（`repeat` 平铺的是整张纹理）：要平铺的纹理单独放。
+  - 和 E7 的 2D、精灵、九宫格一起用。测试：`tests/test_atlas.py`。
 - **ETC2 压缩（T3c）**：GLES 3.0 必有，板子不支持 BC。显存和带宽是 RGBA8 的 1/4（RGBA）到 1/8（RGB）。打包时压缩：编码器用 etcpak（BSD，C++），
   源码放进 `third_party/`，和引擎一起在运行时镜像里编成打包工具用的小程序（不用系统侧改镜像）。纹理条目加一个格式值；mipmap 也在打包时做好。
   PC 上的 GL 一般也能读 ETC2（模拟器、测试照常）。`load_texture` 的 PNG / JPEG 路径不变。
@@ -114,7 +130,7 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 | T1 ✅ | 纹理对象（PNG / JPEG、`create_texture`、异步加载）、`hud_image`、`e.lens.texture` | 相机测试卡带的相册、照片预览、UI 图标 |
 | T2 ✅ | 网格 UV、`TEXTURE` 材质、`CUTOUT`、平铺、相机画面贴在物体上 | 3D 游戏的贴图、树叶、电视屏幕 |
 | T3a ✅ | 资源包里的纹理（`load_assets`）、材质按名字引用纹理、`e.material(id)`、mipmap | 手绘资产 |
-| T3b | 图集 | UI、精灵、E7 的 2D |
+| T3b ✅ | 图集（`add_atlas`、`atlas = {...}`、材质写 `图集/区域`、`tex.regions`） | UI、精灵、E7 的 2D |
 | T3c | ETC2 压缩 | 纹理多的正式游戏 |
 | T3d | 公告板粒子 | 火花、烟、魔法 |
 

@@ -6,6 +6,8 @@ runs on the PC (in the runtime image, `alia assets`), never in a cart.
     w = PackWriter()
     import_glb(w, "pipeline/models/crate.glb")            # meshes, materials, textures of a glTF 2.0 file (.glb / .gltf)
     add_png(w, "pipeline/textures/wood.png", wrap="repeat")
+    add_atlas(w, "ui", {"heart": "pipeline/ui/heart.png", "coin": "pipeline/ui/coin.png"})   # one texture, regions
+    w.add_material("heart", color="texture", texture="ui/heart")                            # a region's material
     w.write("assets/props.apak")
 
     width, height, rgba = read_png("pipeline/parts/eyes.png")   # the pixels, to composite in a builder of your own
@@ -172,6 +174,92 @@ def add_png(writer, src, name=None, filter="nearest", wrap="clamp", mipmaps=Fals
     except alia_pack.PackError as err:
         raise AssetError(f"{where}: {err}") from None
     return name
+
+
+def write_png(width, height, rgba):
+    """RGBA bytes (top row first) -> a PNG file's bytes: 8-bit RGBA, no filter, zlib level 9 (the same image always
+    gives the same bytes)."""
+    if len(rgba) != width * height * 4:
+        raise AssetError(f"write_png: {width}x{height} needs {width * height * 4} bytes, got {len(rgba)}")
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    stride = width * 4
+    raw = b"".join(b"\0" + bytes(rgba[y * stride:(y + 1) * stride]) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def _shelves(sizes, padding, width):
+    """Shelf packing at one width: {name: (x, y)} and the height used, or None when something is wider."""
+    at, x, y, shelf = {}, 0, 0, 0
+    for name, (w, h) in sizes:
+        cw, ch = w + 2 * padding, h + 2 * padding
+        if cw > width:
+            return None
+        if x + cw > width:
+            x, y, shelf = 0, y + shelf, 0
+        at[name] = (x + padding, y + padding)
+        x, shelf = x + cw, max(shelf, ch)
+    return at, y + shelf
+
+
+def pack_atlas(images, padding=1, max_side=2048):
+    """{name: (width, height, rgba)} -> (width, height, rgba, {name: (x, y, w, h)}): the images side by side in one,
+    each surrounded by `padding` copies of its own edge pixels (so filtering and small mip levels don't pick up a
+    neighbour). Width a power of two, height a multiple of 4, the smallest area that fits in max_side."""
+    if not images:
+        raise AssetError("pack_atlas: no images")
+    sizes = sorted(((n, (w, h)) for n, (w, h, _) in images.items()), key=lambda e: (-e[1][1], -e[1][0], e[0]))
+    best = None
+    width = 4
+    while width <= max_side:
+        placed = _shelves(sizes, padding, width)
+        if placed:
+            at, height = placed
+            height = -(-height // 4) * 4
+            if height <= max_side and (best is None or width * height < best[0] * best[1]):
+                best = (width, height, at)
+        width *= 2
+    if best is None:
+        raise AssetError(f"pack_atlas: the images don't fit in {max_side}x{max_side}")
+    width, height, at = best
+    out = bytearray(width * height * 4)
+    for name, (x, y) in at.items():
+        w, h, rgba = images[name]
+        rgba = bytes(rgba)
+        if len(rgba) != w * h * 4:
+            raise AssetError(f"pack_atlas: {name}: {w}x{h} needs {w * h * 4} bytes")
+        for row in range(-padding, h + padding):
+            src = rgba[min(max(row, 0), h - 1) * w * 4:][:w * 4]
+            line = src[:4] * padding + src + src[-4:] * padding
+            start = ((y + row) * width + x - padding) * 4
+            out[start:start + len(line)] = line
+    return width, height, bytes(out), {n: (x, y, images[n][0], images[n][1]) for n, (x, y) in at.items()}
+
+
+def add_atlas(writer, name, images, padding=None, filter="nearest", mipmaps=False, max_side=2048):
+    """Small images as one texture of the pack, an atlas (docs/textures.md T3b): `images` is {region: a PNG (path or
+    bytes) or (width, height, rgba)}. Materials name a region as texture="<name>/<region>" (the writer works out
+    their uv_rect); the game gets Texture.regions. padding: edge pixels repeated round each image (default 1, with
+    mipmaps 4). Returns {region: (u0, v0, u1, v1)}."""
+    if padding is None:
+        padding = 4 if mipmaps else 1
+    decoded = {}
+    for region, src in images.items():
+        if isinstance(src, tuple):
+            decoded[region] = src
+        else:
+            w, h, rgba = read_png(src)
+            decoded[region] = (w, h, rgba)
+    width, height, rgba, rects = pack_atlas(decoded, padding, max_side)
+    try:
+        writer.add_texture(name, write_png(width, height, rgba), filter=filter, wrap="clamp", mipmaps=mipmaps,
+                           regions=rects)
+    except alia_pack.PackError as err:
+        raise AssetError(str(err)) from None
+    return {r: (x / width, y / height, (x + w) / width, (y + h) / height) for r, (x, y, w, h) in rects.items()}
 
 
 # ---- glTF -------------------------------------------------------------------------------------------------------
