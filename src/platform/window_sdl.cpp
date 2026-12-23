@@ -131,6 +131,11 @@ public:
         return SDL_RumbleGamepad(pad_, level(low), level(high), Uint32(std::max(ms, 0)));
     }
 
+    std::string gamepad_path() const override {
+        const char* p = pad_ ? SDL_GetGamepadPath(pad_) : nullptr;
+        return p ? p : "";
+    }
+
     std::string describe() const override {
         return std::string("window (SDL ") + SDL_GetCurrentVideoDriver() + ")";
     }

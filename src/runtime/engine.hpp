@@ -23,6 +23,7 @@
 #include "core/image.hpp"
 #include "runtime/actions.hpp"
 #include "runtime/lens.hpp"
+#include "runtime/motion.hpp"
 #include "platform/surface.hpp"
 #include "render/final_pass.hpp"
 #include "render/handheld.hpp"
@@ -68,6 +69,8 @@ public:
     // step, so a press lands in exactly one step even when a frame runs zero or two steps).
     bool poll(bool carry_pressed = false);
     void clear_pressed() { input_.pressed = 0; }
+    // The runtime, after each logic step: presses and motion samples start again for the next one.
+    void end_step() { clear_pressed(); motion_.end_step(); }
     // Sound (docs/api.md §7): the mixer always exists; the device only in a window (headless runs,
     // tests and tools over adb stay silent and can mix() by hand).
     audio::Mixer& mixer() { return mixer_; }
@@ -79,6 +82,8 @@ public:
     // The gamepad's motors (low, high 0..1) for ms; false when it can't (see platform::Surface).
     bool rumble(float low, float high, int ms) { return surface_ && surface_->rumble(low, high, ms); }
     const platform::InputState& input() const { return input_; }
+    // The gamepad's motion sensors (motion.hpp), off until enabled; samples taken in poll(), per logic step.
+    Motion& motion() { return motion_; }
     // The handheld's camera, the lens (lens.hpp, docs/camera.md): updated in poll(), drawn by end_frame().
     Lens& lens() { return lens_; }
     void close_lens() { if (dev_) lens_.close(*dev_); }
@@ -198,6 +203,7 @@ private:
     std::map<std::string, uint32_t> mesh_names_;  // every mesh loaded from a pack, by name
     float alpha_ = 1.0f;
     platform::InputState input_;
+    Motion motion_;
     Lens lens_;
     struct Tex {
         TextureInfo info;

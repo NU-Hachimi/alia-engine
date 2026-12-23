@@ -135,7 +135,7 @@ E1 的 Megalith 是在这些层出现之前写的。E3a 以后它的 `main.py` �
 
 | 系统部分 | 对接方式 |
 |---|---|
-| 输入 | L1 用 SDL3 的 Gamepad API 读系统提供的手柄。按键按位置命名（South、East……；Alia Pad 上 A = East、B = South）。体感等 IMU 硬件（E3b）。PC 上键盘映射成手柄 |
+| 输入 | L1 用 SDL3 的 Gamepad API 读系统提供的手柄。按键按位置命名（South、East……；Alia Pad 上 A = East、B = South）。体感（2026-12-22）：系统的运动设备和手柄按 phys 配对（SDL 只按 uniq 配，虚拟设备设不了），引擎自己读 evdev（`src/platform/motion.hpp`，后台线程），按逻辑步给出 `e.motion`（`api.md` §7）。PC 上键盘映射成手柄 |
 | `.acart` 卡带 | **不做启动器 `alia-run`**（§5 第 9 项）：读清单、挂载、沙箱、环境变量、生命周期都是系统的事。Python 游戏就是 `runtime.type = "python"` 的卡带，`entry = "main.py"`，由系统的 python3 运行；引擎是扩展模块 `alia_engine`（`.so`，不链接 libpython），随卡带放在 `content/python/`，版本跟着游戏走。卡带格式（`cart.toml`、`content/`、`content/python/`）和系统给的环境变量（`ALIA_CART_DIR`、`ALIA_SAVE_DIR`、`ALIA_SAVE_QUOTA_KB`、`ALIA_LANG`、`XDG_CACHE_HOME`）见 Alia Pad 的卡带文档。L4 的 VFS 不用自己挂载 `.acart`，只读 `$ALIA_CART_DIR`；引擎不能依赖主机路径和继承的环境变量。系统在沙箱里运行卡带，引擎不管沙箱 |
 | 存档 | Alia Pad 卡带 SDK 的 `save.h`（只有头文件的 C API：原子写入、保留两个旧版本、配额；MIT，复制在 `third_party/alia-sdk/`），和 SDK 的 Python 版 `alia.save` 写同样的文件；目录是 `ALIA_SAVE_DIR`，卡带外面引擎用自己的目录（`api.md` §7） |
 | 振动 | `SDL_RumbleGamepad`；马达硬件到货之前返回 False，不报错 |

@@ -71,10 +71,11 @@ target_link_libraries(alia_core PRIVATE alia_stb)
 
 # ---- L1 platform ----
 if(ALIA_WITH_SDL)
-  add_library(alia_platform STATIC src/platform/window_sdl.cpp src/platform/keymap.cpp src/platform/headless_egl.cpp)
+  add_library(alia_platform STATIC src/platform/window_sdl.cpp src/platform/keymap.cpp src/platform/headless_egl.cpp
+    src/platform/motion.cpp)
   target_link_libraries(alia_platform PUBLIC alia_core PRIVATE PkgConfig::SDL3 PkgConfig::EGL)
 else()
-  add_library(alia_platform STATIC src/platform/window_none.cpp src/platform/headless_egl.cpp)
+  add_library(alia_platform STATIC src/platform/window_none.cpp src/platform/headless_egl.cpp src/platform/motion.cpp)
   target_link_libraries(alia_platform PUBLIC alia_core PRIVATE PkgConfig::EGL)
 endif()
 target_compile_options(alia_platform PRIVATE ${ALIA_WARNINGS})
@@ -126,6 +127,7 @@ add_library(alia_runtime STATIC
   src/runtime/app.cpp
   src/runtime/lens.cpp
   src/runtime/engine.cpp
+  src/runtime/motion.cpp
   src/runtime/locale.cpp
   src/runtime/saves.cpp)
 target_compile_options(alia_runtime PRIVATE ${ALIA_WARNINGS})
@@ -243,6 +245,10 @@ if(ALIA_BUILD_TESTS)
   target_compile_options(test_runtime PRIVATE ${ALIA_WARNINGS})
   target_link_libraries(test_runtime PRIVATE alia_runtime)
   add_test(NAME runtime COMMAND test_runtime)
+  add_executable(test_motion tests/test_motion.cpp)
+  target_compile_options(test_motion PRIVATE ${ALIA_WARNINGS})
+  target_link_libraries(test_motion PRIVATE alia_runtime)
+  add_test(NAME motion COMMAND test_motion)
   set_tests_properties(golden handheld runtime PROPERTIES SKIP_RETURN_CODE 77)
 
   if(ALIA_WITH_PYTHON AND NOT CMAKE_CROSSCOMPILING)
@@ -253,6 +259,8 @@ if(ALIA_BUILD_TESTS)
     set_tests_properties(sandbox PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
     add_test(NAME sticks COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/apps/sticks/src/main.py --headless --frames 30)
     set_tests_properties(sticks PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
+    add_test(NAME motion_app COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/apps/motion/src/main.py --headless --frames 30)
+    set_tests_properties(motion_app PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>")
     add_test(NAME camera_app COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/apps/camera/src/main.py --headless --frames 30)
     set_tests_properties(camera_app PROPERTIES ENVIRONMENT "PYTHONPATH=$<TARGET_FILE_DIR:alia_engine>;ALIA_CAMERA_SOCKET=/nonexistent")
     # The camera against a fake camera service (protocol v2), headless.

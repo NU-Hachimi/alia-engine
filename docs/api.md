@@ -114,7 +114,7 @@ ae.run(Game(), argv=sys.argv[1:], title="Game", fixed_hz=60, app_id="com.example
 | `e.load_assets(path 或 bytes)` → `Assets`：`.meshes`、`.materials`（`{名字: id}`）、`.textures`（`{名字: Texture}`）、`.rigs`（`{名字: Rig}`） | 资源包里的全部东西，材质带着它们的纹理（`docs/textures.md` §4，main 上新加的） |
 | `e.load_pack(path)` → `({网格名: id}, {材质名: id})`、`e.load_meshes(path)` → `{网格名: id}` | 资源包 `.apak`；相对路径取卡带的 `content/`；包里的纹理也加载、接到材质上，rig 不加载（`load_rigs`） |
 | `e.set_palette(rgb_bytes)` | 32 色调色板：最多 32 个 RGB 三元组（`bytes(r, g, b, r, g, b, …)`），索引 0 起。**不调也有一套默认的**（0 黑、1 白、2–5 灰、6 红、7 橙、8 黄、9 黄绿、10 绿、11 青、12 蓝、13 藏青、14 紫、15 品红、16 粉、17 棕、18 棕褐、19 米白、20 草绿、21 深绿、22 石灰、23 石板、24 天蓝、25 暮蓝、26–31 发光用的亮黄、珊瑚、亮青、亮黄绿、亮粉、近白）；有自己画风的游戏换掉它 |
-| `e.world`、`e.actions`、`e.audio`、`e.rumble(...)` | 世界（§3）、输入动作和声音（§7）；常用的相机、角色控制器在 `alia_kit`（§7.1） |
+| `e.world`、`e.actions`、`e.audio`、`e.motion`、`e.rumble(...)` | 世界（§3）、输入动作、声音和体感（§7）；常用的相机、角色控制器在 `alia_kit`（§7.1） |
 | `e.particles(...)` | 粒子模板（§6） |
 | `e.frame` | 天空、雾、灯、叠色，帧与帧之间保留（下表）；相机字段跟着 `w.camera`（§3），用世界的相机就不用管 |
 | `e.draw(mesh, model, tint=0, light=ae.Light.MATERIAL, fade=0, ground_fog=True)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2） |
@@ -341,7 +341,7 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
 - **确定性**：每个发射器有自己的随机种子，模拟在固定步长里做，所以无窗口截图和测试可以复现。
 - **预算**：板上实测见 `architecture.md` §6.2（1000–2000 个网格粒子约 1–2 ms）。
 
-## 7. 系统：输入动作、声音、存档、语言、振动
+## 7. 系统：输入动作、体感、声音、存档、语言、振动
 
 - **输入动作映射**（已实现，`src/runtime/actions.hpp`）：游戏读"它要什么"，不读按键；按哪个键是一张表，运行时能改（改键菜单），能存。
 
@@ -399,6 +399,24 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
   ```
   - `ALIA_LANG` 是启动时读的：游戏运行时用户改了语言，下次启动才生效（Alia Pad 的卡带文档）。卡带的标题和简介的翻译写在 `cart.toml` 的 `[locale.<标签>]` 里，系统自己挑，游戏不用管；引擎读清单时也按同样的规则挑窗口标题（`Manifest::title_for`，旧写法 `title_zh` 算 `[locale.zh]`）。引擎自己的卡带（sandbox、E0）用的是 `[locale.zh]`。
 - **画面输出**：卡带的窗口和屏幕的规格也是平台的（SDK 的 `alia.runtime.display()`：卡带得到的窗口、面板的方向和旋转、刷新率）。现在引擎用合成器给的窗口尺寸就够了；屏幕到货后（E3b）的旋转和 direct scanout 照它做。游戏的渲染分辨率仍然是 `cart.toml` 的 `[display] render`，引擎缩放到输出。
+- **体感**（main 上新加的，2026-12-22；和系统侧约定的接口见 Alia Pad 的卡带文档"运动传感器"）：手柄的加速度计和陀螺仪。
+  ```python
+  m = e.motion
+  m.enabled = True        # 默认关；打开了才去读设备（init 里打开）
+  m.available             # 找到了运动传感器；电脑、没有传感器的模拟器、无头都是 False，读数全是 0，不报错
+  m.accel                 # (x, y, z) m/s²，这一步所有采样的平均：重力的反作用力加上运动；平放、屏幕朝上约 (0, 9.8, 0)
+  m.gyro                  # (x, y, z) rad/s，这一步的平均，绕各轴按右手定则
+  m.turn                  # (x, y, z) 弧度：这一步绕各轴转过的角度，按传感器的时钟一个采样一个采样积分
+  m.samples()             # [(t, dt, accel, gyro)]：这一步的原始采样，t 是传感器时钟的秒数，dt 是和上一个的间隔（断档后是 0）
+  m.feed(accel, gyro, dt=0.01)   # 测试、无头：当作传感器来的一个采样（enabled 时才算），之后 available 是 True
+  ```
+  - **坐标系是手柄的**：+x 向右，+y 从屏幕正面朝外，+z 朝向玩家（和 SDL、DualSense 的约定一样）；系统已经按机器的装配方向转好。
+  - **按逻辑步**：读数是上一步以来到的采样；一步里没有新采样（逻辑步比传感器快）时 accel、gyro 保持上一步的，turn 是 0。Alia Pad 的传感器每秒约 100 个采样，60 Hz 的逻辑步每步一到两个。
+  - **体感瞄准用 `turn`**（不是 `gyro × dt`）：它按每个采样自己的间隔积分，不受帧率和采样落在哪一步影响。比如镜头 `yaw -= m.turn[1] * 灵敏度`。
+  - **倾斜**看 `accel` 的方向（单位化以后），不看大小：Alia Pad 的加速度计还没有比例校准，现在的样机静止时大约读 0.92 g。陀螺零偏系统已经扣掉了（静止 1 秒自动校准）。
+  - **暂停不会跳**：卡带被冻结（Home、熄屏）后积压的旧采样丢掉；传感器时钟断档超过 100 ms 的那一段不积分。
+  - 引擎怎么找到设备（手柄的 phys 配对运动设备，直接读 evdev，后台线程）见 `src/platform/motion.hpp`；没有运动传感器的环境就是 `available = False`，游戏要能处理。卡带清单的 `[input] uses` 写上 `"motion"`。
+  - 测试卡带 `apps/motion/`（体感测试）：读数、水平仪、转过的角度、采样率。
 - **振动**（已实现）：`e.rumble(low, high, ms)` 就是 `SDL_RumbleGamepad`。**马达硬件到货之前一直不支持**（没有"只记日志"的阶段）：`SDL_RumbleGamepad` 返回不支持，`e.rumble` 返回 False，不报错，游戏照常调用就行。
 
 ### 7.1 alia_kit：游戏常用的小件

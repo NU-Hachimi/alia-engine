@@ -101,6 +101,7 @@ void Engine::close() {
     instances_.clear();
     hud_.clear();
     input_ = {};
+    motion_.close();
     world_ = world::World();  // the scene and the loaded rigs
     textures_.clear();
     texture_bytes_ = 0;
@@ -124,6 +125,8 @@ bool Engine::poll(bool carry_pressed) {
     const uint32_t carried = carry_pressed ? input_.pressed : 0;
     input_ = surface_->input();
     input_.pressed |= carried;
+    if (!carry_pressed) motion_.end_step();
+    motion_.poll(surface_->gamepad_path(), now_ms() / 1000);
     lens_.update(*dev_);
     update_composites();
     for (auto& [id, t] : textures_) {  // background decodes that are done: onto the GPU

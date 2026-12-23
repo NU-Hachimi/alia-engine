@@ -233,7 +233,7 @@ void run_open(Engine& e, Game& game, const RunOptions& opt) {
             game.fixed_update(e, step);
             e.world().update_animators(float(step));
             e.world().update_particles(float(step));
-            e.clear_pressed();
+            e.end_step();
             acc -= step;
             steps++;
         }

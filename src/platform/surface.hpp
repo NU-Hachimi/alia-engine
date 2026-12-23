@@ -47,6 +47,8 @@ public:
     // nothing to rumble (headless, no gamepad, or a gamepad without motors: Alia Pad until the
     // motor hardware arrives; the Alia Pad cart docs).
     virtual bool rumble(float low, float high, int ms) { (void)low, (void)high, (void)ms; return false; }
+    // The open gamepad's evdev node (/dev/input/eventN), to find its motion sensors (motion.hpp); "" for none.
+    virtual std::string gamepad_path() const { return {}; }
     virtual void present() = 0;
     virtual std::string describe() const = 0;  // backend + GL renderer, for logs
 };

@@ -351,6 +351,11 @@ struct PyAudio {
     nb::object engine_obj;
     runtime::Engine& e() const { return nb::cast<PyEngine&>(engine_obj).get(); }
 };
+struct PyMotion {
+    nb::object engine_obj;
+    runtime::Motion& m() const { return nb::cast<PyEngine&>(engine_obj).get().motion(); }
+};
+nb::tuple vec3(const std::array<float, 3>& v) { return nb::make_tuple(v[0], v[1], v[2]); }
 struct PyLens {
     nb::object engine_obj;
     runtime::Engine& e() const { return nb::cast<PyEngine&>(engine_obj).get(); }
@@ -1122,6 +1127,42 @@ NB_MODULE(alia_engine, m) {
         .def("destroy", [](PyTexture& t) { if (t.id != runtime::Engine::kLensTexture) t.e().destroy_texture(t.id); },
              "Free it (GPU memory); drawing it afterwards draws nothing.");
 
+    nb::class_<PyMotion>(m, "Motion",
+                         "The gamepad's motion sensors, Engine.motion (docs/api.md §7): off until enabled. Axes are the "
+                         "gamepad's: +x right, +y out of the screen's face, +z towards the player. Read in fixed_update.")
+        .def_prop_ro("available", [](PyMotion& p) { return p.m().available(); },
+                     "Sensors found (or samples fed). False on a PC, a simulator without them, headless runs: then "
+                     "every reading is 0.")
+        .def_prop_rw("enabled", [](PyMotion& p) { return p.m().enabled(); },
+                     [](PyMotion& p, bool on) { p.m().set_enabled(on); },
+                     "Read the sensors (default False: the device is opened only while True).")
+        .def_prop_ro("accel", [](PyMotion& p) { return vec3(p.m().accel()); },
+                     "(x, y, z) m/s², this step's mean: gravity's reaction plus movement; lying flat, screen up, about "
+                     "(0, 9.8, 0).")
+        .def_prop_ro("gyro", [](PyMotion& p) { return vec3(p.m().gyro()); },
+                     "(x, y, z) rad/s, this step's mean, right-handed about each axis.")
+        .def_prop_ro("turn", [](PyMotion& p) { return vec3(p.m().turn()); },
+                     "(x, y, z) radians turned during this step, integrated sample by sample (gyro aiming: "
+                     "independent of the frame rate; 0 across a pause).")
+        .def(
+            "samples",
+            [](PyMotion& p) {
+                nb::list out;
+                for (const platform::MotionSample& s : p.m().samples())
+                    out.append(nb::make_tuple(s.t, s.dt, vec3(s.accel), vec3(s.gyro)));
+                return out;
+            },
+            "This step's samples, oldest first: (t, dt, accel, gyro); t in s on the sensor's clock, dt s since the "
+            "previous one (0 after a gap).")
+        .def(
+            "feed",
+            [](PyMotion& p, std::array<float, 3> accel, std::array<float, 3> gyro, double dt) {
+                p.m().feed(accel, gyro, dt);
+            },
+            "accel"_a, "gyro"_a, "dt"_a = 0.01,
+            "A sample as if from the sensors, dt s after the previous one (tests, headless runs); makes available "
+            "True. Ignored while not enabled.");
+
     nb::class_<PyLens>(m, "Lens",
                             "The handheld's camera, Engine.lens (docs/camera.md; not World.camera, the view into the scene). The cart's manifest declares [permissions] camera; "
                             "the first open() asks the user (state 'pending'; the system pauses the game while it asks).")
@@ -1621,6 +1662,8 @@ NB_MODULE(alia_engine, m) {
              "Alia Pad until the motor hardware). Safe to call anyway.")
         .def_prop_ro("actions", [](nb::object self) { return PyActions{self}; }, "Named input actions (docs/api.md §7).")
         .def_prop_ro("audio", [](nb::object self) { return PyAudio{self}; }, "The mixer (docs/api.md §7).")
+        .def_prop_ro("motion", [](nb::object self) { return PyMotion{self}; },
+                     "The gamepad's motion sensors (docs/api.md §7).")
         .def_prop_ro("lens", [](nb::object self) { return PyLens{self}; }, "The handheld's camera (docs/camera.md); the view into the scene is world.camera.")
         .def(
             "particles",

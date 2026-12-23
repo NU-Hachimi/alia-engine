@@ -582,6 +582,43 @@ try:
 except RuntimeError:
     loaded = False
 check(not loaded, "not a WAV: refused")
+
+# Motion sensors (docs/api.md §7): none headless; feed() stands in for them.
+mo = actions_engine.motion
+check(not mo.enabled and not mo.available and mo.accel == (0, 0, 0), "motion: off by default, nothing headless")
+mo.feed((0, 9.8, 0), (0, 0, 1), 0.01)
+check(not mo.available, "motion.feed: ignored while not enabled")
+mo.enabled = True
+actions_engine.poll()
+check(not mo.available, "enabled headless: still no sensors")
+mo.feed((0, 9.0, 0), (0, 0, 1.0), 0.01)
+mo.feed((0, 10.0, 0), (0, 0, 3.0), 0.01)
+check(mo.available and abs(mo.accel[1] - 9.5) < 1e-5 and abs(mo.gyro[2] - 2.0) < 1e-5,
+      "motion: accel and gyro are the step's mean")
+check(abs(mo.turn[2] - 0.04) < 1e-6 and len(mo.samples()) == 2 and abs(mo.samples()[1][1] - 0.01) < 1e-9,
+      "motion: turn integrates each sample; samples() (t, dt, accel, gyro)")
+actions_engine.poll()
+check(mo.turn == (0, 0, 0) and abs(mo.gyro[2] - 2.0) < 1e-5, "motion: the next step turns by 0, keeps gyro")
+
+
+class Tilting:
+    def init(self, e):
+        e.motion.enabled = True
+        self.turns = []
+
+    def fixed_update(self, e, dt):
+        e.motion.feed((0, 9.8, 0), (0, 0.5, 0), dt / 2)
+        e.motion.feed((0, 9.8, 0), (0, 0.5, 0), dt / 2)
+        self.turns.append(e.motion.turn[1])
+
+    def render(self, e, alpha):
+        pass
+
+
+tilting = Tilting()
+ae.run(tilting, argv=["--headless", "--frames", "3"], fixed_hz=50)
+check(len(tilting.turns) == 3 and all(abs(t - 0.01) < 1e-6 for t in tilting.turns),
+      "ae.run: each step's samples only (end_step after every fixed_update)")
 actions_engine.close()
 
 sys.exit(1 if failures else 0)
