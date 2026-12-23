@@ -237,6 +237,18 @@ class Sandbox:
         self.debris = w.spawn_emitter(debris, position=(0.5, 2.6, -14.0), seed=2)
         self.next_burst, self.burst_tint = 0.0, 0
         self.labels.append(((0.5, 3.4, -14.0), "PARTICLES"))
+        # ... and the same fountain as billboards: each particle one sprite (two triangles, not 48) turned to the view,
+        # a soft dot (kit.glow_texture) added to what's behind (AlphaMode.ADD: no sorting, still one instanced draw),
+        # cyan to blue over its life. Where they overlap, they add up and glow.
+        glow = e.create_material(M(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=kit.glow_texture(e),
+                                   alpha_mode=ae.AlphaMode.ADD, opacity=0.9))
+        dot = e.create_mesh(kit.sprite(1.0, 1.0, glow, pivot=(0.5, 0.5)))
+        glow_fountain = e.particles(dot, lifetime=(2.0, 2.6), speed=(4.0, 5.5), size=(0.22, 0.3), gravity=1.0,
+                                    shape="cone", angle=0.25, ground="bounce", bounce=0.45, tint=CYAN,
+                                    tint_over_life=[(0.6, BLUE)], fade_over_life=[(0.6, 0.0), (1.0, 1.0)],
+                                    billboard="full", max_particles=400)
+        w.spawn_emitter(glow_fountain, position=(-2.3, 0.0, -14.0), rate=80, seed=4)
+        self.labels.append(((-2.3, 3.4, -14.0), "BILLBOARD + ADD"))
 
         # A rig made in code: it walks in a circle, and each footfall (an animation event) leaves a
         # footprint at the foot's attach point that fades and goes.
