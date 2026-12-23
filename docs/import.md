@@ -1,7 +1,7 @@
 # 导入外部美术：glTF、PNG 和 `alia assets`
 
-> **定于 2026-11-04**（Tomo 那边提的，用户确认：排在纹理 T3b 前面，分两步）。**I1 已经做了**（main 上，还没发布）；I2 是计划，做的时候
-> 按这里来，改了计划就改这份文档。
+> **定于 2026-11-04**（Tomo 那边提的，用户确认，分两步）。**I1 已经做了**（main 上，还没发布）；I2 是计划，做的时候按这里来，改了计划就改
+> 这份文档。2026-12-22 改了顺序：I2 排在纹理 T3b–T3d 之后（§5）。
 
 原则：开发时有原始美术（Blender 文件、导出的 glTF、PNG），卡带里只有做好的资产。这一条以前就成立：`alia cart` 只带 `assets/`，不带
 `pipeline/`（`project.md` §1）。缺的是从美术工具的文件到 `assets/` 的通用一步，原来每个游戏都自己写（Megalith 用自己的 JSON 生成网格）。
@@ -118,7 +118,11 @@ True：写入只比较、不落盘；所以只通过 `ctx.write` / `write_pack` 
 | 步 | 内容 |
 |---|---|
 | I1 ✅ | `alia_import`（`read_png`、`read_glb`、`import_glb`、`add_png`）、`alia assets [--check|--force]`、游戏的构建函数 |
+| 纹理 | T3b（图集）、T3c（ETC2，也进 `alia assets`）、T3d（公告板粒子），`docs/textures.md` |
 | I2 | 节点层级当 rig、插件的构建函数、预算检查 |
-| 然后 | 纹理 T3b（图集）、T3c（ETC2，也进 `alia assets`）、T3d（`docs/textures.md`） |
+
+导入和纹理是两条线：导入大部分是几何（三角形、变换、绕序、颜色、UV）和结构（节点层级 → rig），只有材质的那一块（glTF 的
+baseColor、alpha、unlit、emissive → 引擎的材质）和纹理有关。I2 放在最后（2026-12-22 定）：它的三件事都不归纹理，图集和 ETC2 也
+不需要它；预算检查要按 ETC2 的真实大小算显存，所以在 T3c 之后做。Tomo 要是先需要节点层级当 rig，这一项可以单独提前。
 
 测试：`tests/test_import.py`。
