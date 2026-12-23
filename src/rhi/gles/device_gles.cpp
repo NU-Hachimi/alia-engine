@@ -112,7 +112,7 @@ public:
     BufferH create_buffer(const BufferDesc& d) override {
         GlBuffer b{0, d.usage == BufferUsage::Index16 ? GLenum(GL_ELEMENT_ARRAY_BUFFER) : GLenum(GL_ARRAY_BUFFER)};
         glGenBuffers(1, &b.id);
-        glBindBuffer(b.target, b.id);
+        bind_buffer(b.target, b.id);
         glBufferData(b.target, GLsizeiptr(d.size), d.data, d.dynamic ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
         BufferH h{next_++};
         buffers_[h.id] = b;
@@ -121,7 +121,7 @@ public:
 
     void update_buffer(BufferH h, const void* data, size_t size, size_t offset) override {
         auto& b = buffers_.at(h.id);
-        glBindBuffer(b.target, b.id);
+        bind_buffer(b.target, b.id);
         glBufferSubData(b.target, GLintptr(offset), GLsizeiptr(size), data);
     }
 
@@ -132,6 +132,7 @@ public:
         t.mipmaps = etc2 ? d.levels && d.levels->size() > 1 : d.mipmaps && d.format == Format::RGBA8;
         const int levels = etc2 ? (d.levels ? int(d.levels->size()) : 1) : t.mipmaps ? mip_levels(d.width, d.height) : 1;
         glGenTextures(1, &t.id);
+        forget_textures();
         glBindTexture(GL_TEXTURE_2D, t.id);
         GLint filter = d.filter == Filter::Linear ? GL_LINEAR : GL_NEAREST;
         GLint min_filter = !t.mipmaps ? filter : d.filter == Filter::Linear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR;
@@ -198,6 +199,7 @@ public:
         const auto* src = static_cast<const uint8_t*>(pixels);
         size_t row = size_t(t.width) * 4;
         for (int y = 0; y < t.height; y++) std::memcpy(&flipped[(t.height - 1 - y) * row], src + y * row, row);
+        forget_textures();
         glBindTexture(GL_TEXTURE_2D, t.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, t.width, t.height, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data());
@@ -212,6 +214,7 @@ public:
         const auto* src = static_cast<const uint8_t*>(pixels);
         const size_t row = size_t(w) * 4;
         for (int r = 0; r < hgt; r++) std::memcpy(&flipped[(hgt - 1 - r) * row], src + r * row, row);
+        forget_textures();
         glBindTexture(GL_TEXTURE_2D, t.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glTexSubImage2D(GL_TEXTURE_2D, 0, x, t.height - y - hgt, w, hgt, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data());
@@ -222,6 +225,7 @@ public:
         const auto& t = textures_.at(h.id);
         const DataFormat f = data_format(t.format);
         if (!f.internal || t.image != EGL_NO_IMAGE_KHR) return;
+        forget_textures();
         glBindTexture(GL_TEXTURE_2D, t.id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, row_bytes ? GLint(row_bytes / f.texel) : 0);
@@ -255,6 +259,7 @@ public:
         }
         GlTexture t{0, d.width, d.height, Format::R8, image};
         glGenTextures(1, &t.id);
+        forget_textures();
         glBindTexture(GL_TEXTURE_2D, t.id);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -342,6 +347,7 @@ public:
         GLuint block = glGetUniformBlockIndex(prog, "Params");
         if (block != GL_INVALID_INDEX) glUniformBlockBinding(prog, block, 0);
         glUseProgram(prog);
+        shadow_.program = kUnknown;
         for (int i = 0; i < 4; i++) {
             char name[16];
             std::snprintf(name, sizeof name, "u_tex%d", i);
@@ -353,18 +359,33 @@ public:
         return h;
     }
 
-    void destroy(BufferH h) override { if (auto it = buffers_.find(h.id); it != buffers_.end()) { glDeleteBuffers(1, &it->second.id); buffers_.erase(it); } }
+    void destroy(BufferH h) override {
+        if (auto it = buffers_.find(h.id); it != buffers_.end()) {
+            glDeleteBuffers(1, &it->second.id);  // its bindings go back to 0, and its name may come back
+            buffers_.erase(it);
+            forget_buffers();
+        }
+    }
     void destroy(TextureH h) override {
         if (auto it = textures_.find(h.id); it != textures_.end()) {
+            forget_textures();
             glDeleteTextures(1, &it->second.id);
             destroy_image(it->second.image);
             textures_.erase(it);
         }
     }
     void destroy(TargetH h) override { if (auto it = targets_.find(h.id); it != targets_.end()) { glDeleteFramebuffers(1, &it->second.fbo); targets_.erase(it); } }
-    void destroy(PipelineH h) override { if (auto it = pipelines_.find(h.id); it != pipelines_.end()) { glDeleteProgram(it->second.program); pipelines_.erase(it); } }
+    void destroy(PipelineH h) override {
+        if (auto it = pipelines_.find(h.id); it != pipelines_.end()) {
+            glDeleteProgram(it->second.program);
+            pipelines_.erase(it);
+            shadow_.program = kUnknown;
+            current_ = nullptr;
+        }
+    }
 
     void begin_pass(const PassDesc& d) override {
+        forget_state();
         pass_ = d;
         if (d.target) {
             const auto& t = targets_.at(d.target.id);
@@ -386,7 +407,7 @@ public:
             clear |= GL_COLOR_BUFFER_BIT;
         }
         if (pass_depth_ && d.depth_load != LoadOp::Load) {
-            glDepthMask(GL_TRUE);
+            set_cap(shadow_.depth_mask, true, [](bool on) { glDepthMask(on ? GL_TRUE : GL_FALSE); });
             glClearDepthf(d.clear_depth);
             clear |= GL_DEPTH_BUFFER_BIT;
         }
@@ -402,52 +423,53 @@ public:
 
     void set_pipeline(PipelineH h) override {
         const auto& p = pipelines_.at(h.id);
-        glUseProgram(p.program);
-        const auto& d = p.desc;
-        if (d.depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
-        glDepthMask(d.depth_write ? GL_TRUE : GL_FALSE);
-        if (d.alpha_blend) {
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, d.additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
-        } else {
-            glDisable(GL_BLEND);
+        if (&p == current_) return;
+        if (shadow_.program != p.program) {
+            glUseProgram(p.program);
+            shadow_.program = p.program;
         }
-        if (d.cull_back) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+        const auto& d = p.desc;
+        auto cap = [](GLenum c) { return [c](bool on) { on ? glEnable(c) : glDisable(c); }; };
+        set_cap(shadow_.depth_test, d.depth_test, cap(GL_DEPTH_TEST));
+        set_cap(shadow_.depth_mask, d.depth_write, [](bool on) { glDepthMask(on ? GL_TRUE : GL_FALSE); });
+        set_cap(shadow_.blend, d.alpha_blend, cap(GL_BLEND));
+        if (d.alpha_blend) set_cap(shadow_.additive, d.additive, [](bool add) { glBlendFunc(GL_SRC_ALPHA, add ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA); });
+        set_cap(shadow_.cull, d.cull_back, cap(GL_CULL_FACE));
         current_ = &p;
         attribs_dirty_ = true;
     }
 
     void set_vertex_buffer(BufferH h) override {
-        vertex_buffer_ = buffers_.at(h.id).id;
-        attribs_dirty_ = true;
+        const GLuint id = buffers_.at(h.id).id;
+        attribs_dirty_ = attribs_dirty_ || id != vertex_buffer_;
+        vertex_buffer_ = id;
     }
 
     void set_instance_buffer(BufferH h, size_t offset) override {
-        instance_buffer_ = buffers_.at(h.id).id;
+        const GLuint id = buffers_.at(h.id).id;
+        attribs_dirty_ = attribs_dirty_ || id != instance_buffer_ || offset != instance_offset_;
+        instance_buffer_ = id;
         instance_offset_ = offset;
-        attribs_dirty_ = true;
     }
 
     void set_index_buffer(BufferH h) override { glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers_.at(h.id).id); }
 
     void set_texture(int slot, TextureH h) override {
-        glActiveTexture(GLenum(GL_TEXTURE0 + slot));
-        glBindTexture(GL_TEXTURE_2D, textures_.at(h.id).id);
-        glBindSampler(GLuint(slot), 0);  // the texture's own filter
+        bind_texture(slot, textures_.at(h.id).id, 0);  // sampler 0: the texture's own filter
     }
 
     void set_texture(int slot, TextureH h, Filter filter) override {
         const GlTexture& t = textures_.at(h.id);
-        glActiveTexture(GLenum(GL_TEXTURE0 + slot));
-        glBindTexture(GL_TEXTURE_2D, t.id);
-        glBindSampler(GLuint(slot), samplers_[(filter == Filter::Linear ? 1 : 0) + (t.wrap == Wrap::Repeat ? 2 : 0) +
-                                              (t.mipmaps ? 4 : 0)]);
+        bind_texture(slot, t.id, samplers_[(filter == Filter::Linear ? 1 : 0) + (t.wrap == Wrap::Repeat ? 2 : 0) + (t.mipmaps ? 4 : 0)]);
     }
 
     void set_uniforms(const void* data, size_t size) override {
-        glBindBuffer(GL_UNIFORM_BUFFER, ubo_);
+        bind_buffer(GL_UNIFORM_BUFFER, ubo_);
         glBufferSubData(GL_UNIFORM_BUFFER, 0, GLsizeiptr(std::min(size, kUboSize)), data);
-        glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo_);
+        if (!shadow_.ubo_base) {
+            glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo_);
+            shadow_.ubo_base = true;
+        }
     }
 
     void draw(uint32_t count, uint32_t first) override {
@@ -481,6 +503,7 @@ public:
         if (pass_depth_ && pass_.depth_store == StoreOp::DontCare) discard[n++] = fbo ? GL_DEPTH_ATTACHMENT : GL_DEPTH;
         if (n) glInvalidateFramebuffer(GL_FRAMEBUFFER, n, discard);
         current_ = nullptr;
+        forget_state();
     }
 
     void read_pixels(TargetH h, int w, int hgt, uint8_t* rgba) override {
@@ -510,25 +533,107 @@ private:
         if (destroy) destroy(eglGetCurrentDisplay(), image);
     }
 
+    // The vertex attributes the pipeline reads, from the buffers set: GL calls only for what differs from the shadow.
     void apply_attribs() {
         if (!attribs_dirty_ || !current_) return;
         const auto& d = current_->desc;
-        for (int i = 0; i < kMaxAttribs; i++) glDisableVertexAttribArray(GLuint(i));
+        bool used[kMaxAttribs] = {};
         for (int i = 0; i < d.attrib_count; i++) {
             const auto& a = d.attribs[i];
-            glBindBuffer(GL_ARRAY_BUFFER, a.per_instance ? instance_buffer_ : vertex_buffer_);
-            glEnableVertexAttribArray(a.location);
-            glVertexAttribDivisor(a.location, a.per_instance ? 1 : 0);
-            const GLsizei stride = GLsizei(a.per_instance ? d.instance_stride : d.stride);
-            const void* off = reinterpret_cast<const void*>(uintptr_t(a.offset + (a.per_instance ? instance_offset_ : 0)));
-            switch (a.type) {
-            case AttribType::Float2: glVertexAttribPointer(a.location, 2, GL_FLOAT, GL_FALSE, stride, off); break;
-            case AttribType::Float3: glVertexAttribPointer(a.location, 3, GL_FLOAT, GL_FALSE, stride, off); break;
-            case AttribType::Float4: glVertexAttribPointer(a.location, 4, GL_FLOAT, GL_FALSE, stride, off); break;
-            case AttribType::UNorm8x4: glVertexAttribPointer(a.location, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, off); break;
+            Attrib want;
+            want.enabled = 1;
+            want.divisor = a.per_instance ? 1 : 0;
+            want.type = int(a.type);
+            want.buffer = a.per_instance ? instance_buffer_ : vertex_buffer_;
+            want.stride = GLsizei(a.per_instance ? d.instance_stride : d.stride);
+            want.offset = uintptr_t(a.offset + (a.per_instance ? instance_offset_ : 0));
+            used[a.location] = true;
+            Attrib& have = shadow_.attribs[a.location];
+            if (have.enabled != 1) glEnableVertexAttribArray(a.location);
+            if (have.divisor != want.divisor) glVertexAttribDivisor(a.location, GLuint(want.divisor));
+            if (have.buffer != want.buffer || have.type != want.type || have.stride != want.stride || have.offset != want.offset) {
+                bind_buffer(GL_ARRAY_BUFFER, want.buffer);
+                const void* off = reinterpret_cast<const void*>(want.offset);
+                switch (a.type) {
+                case AttribType::Float2: glVertexAttribPointer(a.location, 2, GL_FLOAT, GL_FALSE, want.stride, off); break;
+                case AttribType::Float3: glVertexAttribPointer(a.location, 3, GL_FLOAT, GL_FALSE, want.stride, off); break;
+                case AttribType::Float4: glVertexAttribPointer(a.location, 4, GL_FLOAT, GL_FALSE, want.stride, off); break;
+                case AttribType::UNorm8x4: glVertexAttribPointer(a.location, 4, GL_UNSIGNED_BYTE, GL_TRUE, want.stride, off); break;
+                }
             }
+            have = want;
         }
+        for (int i = 0; i < kMaxAttribs; i++)
+            if (!used[i] && shadow_.attribs[i].enabled != 0) {
+                glDisableVertexAttribArray(GLuint(i));
+                shadow_.attribs[i].enabled = 0;
+            }
         attribs_dirty_ = false;
+    }
+
+    // State shadowing: what this device last set, so a call setting the same again is skipped. Unknown (kUnknown, -1)
+    // after anything that may have changed it behind the shadow; all of it forgotten at each pass's start and end. The
+    // device is the only code in the process that calls GL.
+    static constexpr GLuint kUnknown = 0xFFFFFFFFu;
+    struct Attrib {
+        int enabled = -1, divisor = -1, type = -1;
+        GLuint buffer = kUnknown;
+        GLsizei stride = -1;
+        uintptr_t offset = ~uintptr_t(0);
+    };
+    struct Shadow {
+        GLuint program = kUnknown, array_buffer = kUnknown, uniform_buffer = kUnknown;
+        int depth_test = -1, depth_mask = -1, blend = -1, additive = -1, cull = -1;
+        bool ubo_base = false;
+        int active_unit = -1;
+        GLuint texture[4] = {kUnknown, kUnknown, kUnknown, kUnknown}, sampler[4] = {kUnknown, kUnknown, kUnknown, kUnknown};
+        Attrib attribs[kMaxAttribs];
+    };
+
+    template <typename F>
+    static void set_cap(int& have, bool want, F&& apply) {
+        if (have == int(want)) return;
+        apply(want);
+        have = int(want);
+    }
+    void bind_buffer(GLenum target, GLuint id) {
+        GLuint* have = target == GL_ARRAY_BUFFER     ? &shadow_.array_buffer
+                       : target == GL_UNIFORM_BUFFER ? &shadow_.uniform_buffer
+                                                     : nullptr;
+        if (have && *have == id) return;
+        glBindBuffer(target, id);
+        if (have) *have = id;
+    }
+    void bind_texture(int slot, GLuint tex, GLuint sampler) {
+        if (slot < 0 || slot >= 4) {  // not shadowed
+            glActiveTexture(GLenum(GL_TEXTURE0 + slot));
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glBindSampler(GLuint(slot), sampler);
+            shadow_.active_unit = slot;
+            return;
+        }
+        if (shadow_.texture[slot] != tex) {
+            if (shadow_.active_unit != slot) glActiveTexture(GLenum(GL_TEXTURE0 + slot));
+            shadow_.active_unit = slot;
+            glBindTexture(GL_TEXTURE_2D, tex);
+            shadow_.texture[slot] = tex;
+        }
+        if (shadow_.sampler[slot] != sampler) {
+            glBindSampler(GLuint(slot), sampler);
+            shadow_.sampler[slot] = sampler;
+        }
+    }
+    void forget_textures() {  // a glBindTexture outside bind_texture: the active unit's binding changed
+        for (GLuint& t : shadow_.texture) t = kUnknown;
+    }
+    void forget_buffers() {
+        shadow_.array_buffer = shadow_.uniform_buffer = kUnknown;
+        for (Attrib& a : shadow_.attribs) a = Attrib{};
+        attribs_dirty_ = true;
+    }
+    void forget_state() {
+        shadow_ = Shadow{};
+        attribs_dirty_ = true;
     }
 
     static constexpr size_t kUboSize = 1024;
@@ -548,6 +653,7 @@ private:
     GLuint vertex_buffer_ = 0, instance_buffer_ = 0;
     size_t instance_offset_ = 0;
     bool attribs_dirty_ = true;
+    Shadow shadow_;
     FrameStats stats_;
 };
 

@@ -128,11 +128,7 @@ const char* kTexMeshVs = "#version 300 es\n#define TEXTURED 1\nprecision highp f
 const char* kTexMeshInstancedVs =
     "#version 300 es\n#define TEXTURED 1\n#define INSTANCED 1\nprecision highp float;\n" MESH_PARAMS MESH_VS_BODY;
 
-struct InstanceData {  // attributes 3-6 (and 8, textured) of the instanced mesh pipeline
-    float model[12];
-    float tint, fade, unused[2];
-    float uv_rect[4];  // x, y, w, h; w = 0: the material's
-};
+using InstanceData = HandheldPipeline::InstanceData;
 
 const char* kMeshFs = "#version 300 es\nprecision highp float;\n" MESH_PARAMS R"(
 in vec3 v_color;
@@ -677,15 +673,6 @@ void face_camera(Billboard mode, float spin, const std::array<float, 3>& forward
     }
 }
 
-std::span<const Instance> HandheldPipeline::face_camera(std::span<const Instance> instances,
-                                                        const std::array<float, 3>& forward) {
-    if (std::none_of(instances.begin(), instances.end(), [](const Instance& in) { return in.billboard != Billboard::None; }))
-        return instances;
-    faced_.assign(instances.begin(), instances.end());
-    for (Instance& in : faced_) render::face_camera(in.billboard, in.spin, forward, in.model);
-    return faced_;
-}
-
 void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W, int H, const FrameDesc& f,
                                    std::span<const Instance> instances, std::span<const HudCmd> hud) {
     stats_ = {};
@@ -703,7 +690,6 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         planes[2 * i + 1] = t[3] - t[i];
     }
     for (glm::vec4& p : planes) p /= glm::length(glm::vec3(p));
-    instances = face_camera(instances, {fwd.x, fwd.y, fwd.z});
 
     rhi::PassDesc pass;
     pass.target = target;
@@ -813,32 +799,35 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         stats_.triangles += part.vertex_count / 3;
         stats_.draws++;
     };
-    struct Translucent {
-        const Mesh* mesh;
-        const Part* part;
-        const Instance* instance;
-        float depth;
-    };
-    std::vector<Translucent> translucent;
-    // Opaque and additive instances, grouped by what stays the same across one draw: mesh, light, ground fog.
-    struct Group {
-        uint32_t mesh;
-        Light light;
-        bool ground_fog;
-        std::vector<const Instance*> members;
-    };
-    std::vector<Group> groups;
-    std::unordered_map<uint64_t, size_t> group_of;
-    for (const Instance& in : instances) {
+    // Billboards turned to face the camera, copied into faced_ (reserved first: members point into it).
+    size_t billboards = 0;
+    for (const Instance& in : instances) billboards += in.billboard != Billboard::None;
+    faced_.clear();
+    faced_.reserve(billboards);
+    translucent_.clear();
+    // Opaque and additive instances, grouped by what stays the same across one draw: mesh, light, ground fog. The
+    // groups in the order first seen, their members in the order given (group_head_: a mesh's first group this frame).
+    groups_.clear();
+    visible_.clear();
+    if (group_head_.size() < meshes_.size()) group_head_.resize(meshes_.size(), -1);
+    for (const Instance& given : instances) {
         stats_.instances++;
-        if (!has_mesh(in.mesh)) continue;
+        if (!has_mesh(given.mesh)) continue;
+        const Instance* inp = &given;
+        if (given.billboard != Billboard::None) {
+            Instance& faced = faced_.emplace_back(given);
+            render::face_camera(faced.billboard, faced.spin, {fwd.x, fwd.y, fwd.z}, faced.model);
+            inp = &faced;
+        }
+        const Instance& in = *inp;
         const Mesh& m = meshes_[in.mesh - 1];
         const float* r = in.model.data();
         glm::vec3 c(r[0] * m.center[0] + r[1] * m.center[1] + r[2] * m.center[2] + r[3],
                     r[4] * m.center[0] + r[5] * m.center[1] + r[6] * m.center[2] + r[7],
                     r[8] * m.center[0] + r[9] * m.center[1] + r[10] * m.center[2] + r[11]);
-        float scale = std::max({std::hypot(r[0], r[4], r[8]), std::hypot(r[1], r[5], r[9]), std::hypot(r[2], r[6], r[10])});
-        float radius = m.radius * scale;
+        const float scale2 = std::max({r[0] * r[0] + r[4] * r[4] + r[8] * r[8], r[1] * r[1] + r[5] * r[5] + r[9] * r[9],
+                                       r[2] * r[2] + r[6] * r[6] + r[10] * r[10]});
+        const float radius = m.radius * std::sqrt(scale2);
         bool visible = true;
         for (const glm::vec4& pl : planes) visible = visible && glm::dot(glm::vec3(pl), c) + pl.w >= -radius;
         if (!visible) {
@@ -848,30 +837,53 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         bool grouped = false;  // an opaque or additive part: drawn by group
         for (const Part& part : m.parts) {
             if (materials_[part.material].alpha_mode == AlphaMode::Blend)
-                translucent.push_back({&m, &part, &in, glm::dot(c - eye, fwd)});
+                translucent_.push_back({&m, &part, &in, glm::dot(c - eye, fwd)});
             else
                 grouped = true;
         }
         if (!grouped) continue;
-        const uint64_t key = uint64_t(in.mesh) << 8 | uint64_t(in.light) << 1 | uint64_t(in.ground_fog);
-        auto [it, fresh] = group_of.try_emplace(key, groups.size());
-        if (fresh) groups.push_back({in.mesh, in.light, in.ground_fog, {}});
-        groups[it->second].members.push_back(&in);
+        int32_t& head = group_head_[in.mesh - 1];
+        int32_t g = head;
+        while (g >= 0 && (groups_[size_t(g)].light != in.light || groups_[size_t(g)].ground_fog != in.ground_fog))
+            g = groups_[size_t(g)].next;
+        if (g < 0) {
+            g = int32_t(groups_.size());
+            groups_.push_back({in.mesh, in.light, in.ground_fog, 0, 0, head});
+            head = g;
+        }
+        groups_[size_t(g)].count++;
+        visible_.push_back({uint32_t(g), &in});
+    }
+    uint32_t sum = 0;
+    for (Group& g : groups_) {
+        group_head_[g.mesh - 1] = -1;  // ready for the next frame
+        g.first = sum;
+        sum += g.count;
+        g.count = 0;
+    }
+    members_.resize(visible_.size());
+    for (const auto& [g, in] : visible_) {
+        Group& group = groups_[g];
+        members_[group.first + group.count++] = in;
     }
     // One instance: the per-draw path. More: their transforms, tints and fades into the instance
     // buffer (once for the frame), then one instanced draw per opaque part.
-    std::vector<InstanceData> data;
-    for (const Group& g : groups)
-        if (g.members.size() > 1)
-            for (const Instance* in : g.members) {
-                InstanceData d{};
+    std::vector<InstanceData>& data = instance_data_;
+    data.clear();
+    for (const Group& g : groups_)
+        if (g.count > 1)
+            for (uint32_t k = 0; k < g.count; k++) {
+                const Instance* in = members_[g.first + k];
+                InstanceData& d = data.emplace_back();
                 std::memcpy(d.model, in->model.data(), sizeof d.model);
                 d.tint = in->tint ? float(in->tint % kPaletteSize) : -1.0f;
                 d.fade = std::clamp(in->fade, 0.0f, 1.0f);
+                d.unused[0] = d.unused[1] = 0;
                 if (in->uv_rect[2] != in->uv_rect[0])
                     d.uv_rect[0] = in->uv_rect[0], d.uv_rect[1] = in->uv_rect[1],
                     d.uv_rect[2] = in->uv_rect[2] - in->uv_rect[0], d.uv_rect[3] = in->uv_rect[3] - in->uv_rect[1];
-                data.push_back(d);
+                else
+                    d.uv_rect[0] = d.uv_rect[1] = d.uv_rect[2] = d.uv_rect[3] = 0;
             }
     if (!data.empty()) {
         const size_t bytes = data.size() * sizeof(InstanceData);
@@ -885,14 +897,14 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
     // The groups' parts of one kind: opaque (additive false) or additive, each part one draw (instanced for more than one).
     auto draw_groups = [&](bool additive) {
         size_t first = 0;
-        for (const Group& g : groups) {
+        for (const Group& g : groups_) {
             const Mesh& m = meshes_[g.mesh - 1];
             auto wanted = [&](const Material& mat) {
                 return mat.alpha_mode != AlphaMode::Blend && (mat.alpha_mode == AlphaMode::Add) == additive;
             };
-            if (g.members.size() == 1) {
+            if (g.count == 1) {
                 for (const Part& part : m.parts)
-                    if (wanted(materials_[part.material])) draw_part(m, part, *g.members[0], false);
+                    if (wanted(materials_[part.material])) draw_part(m, part, *members_[g.first], false);
                 continue;
             }
             for (const Part& part : m.parts) {
@@ -921,18 +933,18 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
                 dev.set_uniforms(&p, sizeof p);
                 dev.set_vertex_buffer(m.vb);
                 dev.set_instance_buffer(instance_vb_, first * sizeof(InstanceData));
-                dev.draw_instanced(part.vertex_count, uint32_t(g.members.size()), part.first_vertex);
-                stats_.triangles += part.vertex_count / 3 * uint32_t(g.members.size());
+                dev.draw_instanced(part.vertex_count, g.count, part.first_vertex);
+                stats_.triangles += part.vertex_count / 3 * g.count;
                 stats_.draws++;
             }
-            first += g.members.size();
+            first += g.count;
         }
     };
     draw_groups(false);
     // Back to front, by the instance's centre (a part of a mesh does not get its own depth).
-    std::stable_sort(translucent.begin(), translucent.end(),
+    std::stable_sort(translucent_.begin(), translucent_.end(),
                      [](const Translucent& a, const Translucent& b) { return a.depth > b.depth; });
-    for (const Translucent& t : translucent) draw_part(*t.mesh, *t.part, *t.instance, true);
+    for (const Translucent& t : translucent_) draw_part(*t.mesh, *t.part, *t.instance, true);
     draw_groups(true);  // additive last: it only adds light, so what's behind it is all there
 
     if (f.overlay & 0xFF) {

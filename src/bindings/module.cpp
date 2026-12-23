@@ -181,7 +181,8 @@ struct PyNode {
         if (!wd.valid(entity)) throw std::runtime_error("alia_engine: this node was destroyed");
         return wd;
     }
-    world::TransformComponent& t() const { return w().transform(entity); }
+    world::TransformComponent& t() const { return w().transform(entity); }  // to change (it counts as moved)
+    const world::TransformComponent& ct() const { return w().read_transform(entity); }  // to read
     world::MeshRendererComponent& r() const { return w().renderer(entity); }
 };
 
@@ -693,17 +694,17 @@ NB_MODULE(alia_engine, m) {
     // ---- the world (docs/api.md §3) ----
     auto ypr = [](PyNode& n) {
         float y, p, r;
-        world::to_ypr(n.t().rotation, &y, &p, &r);
+        world::to_ypr(n.ct().rotation, &y, &p, &r);
         return std::array<float, 3>{y, p, r};
     };
     nb::class_<PyNode>(m, "Node",
                        "A persistent object in the world: create with world.spawn(), change what changes, "
                        "destroy() when done. Positions are relative to the parent.")
-        .def_prop_rw("position", [](PyNode& n) { return tuple3(n.t().position); },
+        .def_prop_rw("position", [](PyNode& n) { return tuple3(n.ct().position); },
                      [](PyNode& n, std::array<float, 3> v) { n.t().position = {v[0], v[1], v[2]}; })
         .def_prop_rw("rotation",
                      [](PyNode& n) {
-                         const glm::quat& q = n.t().rotation;
+                         const glm::quat& q = n.ct().rotation;
                          return std::tuple<float, float, float, float>{q.x, q.y, q.z, q.w};
                      },
                      [](PyNode& n, std::array<float, 4> q) { n.t().rotation = glm::normalize(glm::quat(q[3], q[0], q[1], q[2])); },
@@ -727,7 +728,7 @@ NB_MODULE(alia_engine, m) {
                      })
         .def("set_rotation", [](PyNode& n, float yaw, float pitch, float roll) { n.t().rotation = world::from_ypr(yaw, pitch, roll); },
              "yaw"_a, "pitch"_a = 0.0f, "roll"_a = 0.0f, "Ry(yaw) * Rx(pitch) * Rz(roll) in one go.")
-        .def_prop_rw("scale", [](PyNode& n) { return tuple3(n.t().scale); },
+        .def_prop_rw("scale", [](PyNode& n) { return tuple3(n.ct().scale); },
                      [](PyNode& n, nb::object v) { n.t().scale = vec3_of(v, "scale"); }, "A number or (x, y, z).")
         .def_prop_rw("mesh", [](PyNode& n) { return n.r().mesh; }, [](PyNode& n, uint32_t v) { n.r().mesh = v; })
         .def_prop_rw("visible", [](PyNode& n) { return n.r().visible; }, [](PyNode& n, bool v) { n.r().visible = v; })

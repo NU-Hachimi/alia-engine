@@ -207,7 +207,14 @@ public:
     int height() const { return h_; }
     const PipelineStats& stats() const { return stats_; }
 
+    struct InstanceData {  // attributes 3-6 (and 8, textured) of the instanced mesh pipeline
+        float model[12];
+        float tint, fade, unused[2];
+        float uv_rect[4];  // x, y, w, h; w = 0: the material's
+    };
+
 private:
+    std::vector<InstanceData> instance_data_;
     struct Part {
         uint32_t first_vertex = 0, vertex_count = 0, material = 0;
     };
@@ -220,9 +227,26 @@ private:
         std::vector<Part> parts;
     };
     static bool check_material(const Material& m, std::string* error);
-    // The instances with every billboard's rotation replaced (in faced_); the same span when there is none.
-    std::span<const Instance> face_camera(std::span<const Instance> instances, const std::array<float, 3>& forward);
-    std::vector<Instance> faced_;
+    // render_into's per-frame lists, kept so their memory is reused.
+    struct Group {
+        uint32_t mesh;
+        Light light;
+        bool ground_fog;
+        uint32_t first, count;  // in members_
+        int32_t next;           // the next group of the same mesh (-1: none)
+    };
+    struct Translucent {
+        const Mesh* mesh;
+        const Part* part;
+        const Instance* instance;
+        float depth;
+    };
+    std::vector<Instance> faced_;          // billboards turned to face the camera
+    std::vector<Group> groups_;
+    std::vector<int32_t> group_head_;      // by mesh index: its first group this frame (-1 between frames)
+    std::vector<std::pair<uint32_t, const Instance*>> visible_;  // group, instance
+    std::vector<const Instance*> members_;  // the groups' instances, each group's together
+    std::vector<Translucent> translucent_;
     bool build(rhi::Device& dev, Mesh& m, const MeshDesc& desc, std::string* error);
     void draw_hud(rhi::Device& dev, std::span<const HudCmd> hud);
 

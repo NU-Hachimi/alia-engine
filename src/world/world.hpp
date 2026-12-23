@@ -14,6 +14,7 @@
 // A node that wasn't in the world at the start of a step isn't blended in that step (no slide).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -189,7 +190,12 @@ public:
     bool active(Entity e) const { return reg_.get<HierarchyComponent>(e).active; }
     bool active_in_hierarchy(Entity e) const;
 
-    TransformComponent& transform(Entity e) { return reg_.get<TransformComponent>(e); }
+    // The local transform to change: the node counts as moved this step (collect() works its matrix out again).
+    TransformComponent& transform(Entity e) {
+        touch(e);
+        return reg_.get<TransformComponent>(e);
+    }
+    const TransformComponent& read_transform(Entity e) const { return reg_.get<TransformComponent>(e); }  // to look at
     MeshRendererComponent& renderer(Entity e) { return reg_.get_or_emplace<MeshRendererComponent>(e); }
     bool has_renderer(Entity e) const { return reg_.all_of<MeshRendererComponent>(e); }
     TagComponent& tag(Entity e) { return reg_.get_or_emplace<TagComponent>(e); }
@@ -262,7 +268,35 @@ private:
     void pose(AnimatorComponent& a);
     void solve(Entity root, AnimatorComponent& a, const IkConstraint& c);
     void emit(Entity e, EmitterComponent& em, const ParticleDef& d, int n, const glm::vec3* at, int tint);
-    void collect_particles(float alpha, std::vector<render::Instance>& out, Memo& memo);
+    // collect()'s world matrices, kept from frame to frame by entity index. A node whose local transform, parent and
+    // parent's matrix are as they were keeps its matrix (`settled`, nothing interpolated); one that moved this step,
+    // or under one that did, gets this frame's interpolated matrix (`now`) instead.
+    // Matrices are kept as render::Instance wants them: row-major 3x4 (p' = R p + t).
+    struct NodeCache {
+        Entity entity = entt::null, parent = entt::null;  // whose, and the parent `settled` was made under
+        uint32_t version = 0, parent_version = 0;         // 0: no settled matrix; bumped when `settled` changes
+        uint32_t frame = 0;                               // the collect() that filled the fields below
+        bool active = false, moving = false;              // in the world; this frame's matrix is `now`
+        std::array<float, 12> settled, now;
+        const std::array<float, 12>& matrix() const { return moving ? now : settled; }
+    };
+    // transform() calls, by entity index: the step each index was last touched in, and whether its settled matrix is
+    // out of date. An index used again keeps them: that only costs a check (a new entity has no settled matrix).
+    void touch(Entity e) {
+        const uint32_t i = entt::to_entity(e);
+        if (i >= touched_step_.size()) touched_step_.resize(i + 1, 0), stale_.resize(i + 1, 0);
+        stale_[i] = 1;
+        if (touched_step_[i] == step_) return;
+        touched_step_[i] = step_;
+        touched_.push_back(e);  // begin_step copies its transform into the previous one
+    }
+    struct Stores {  // the storages cache_node reads, looked up once per collect()
+        const entt::storage_for_t<TransformComponent>& transforms;
+        const entt::storage_for_t<PrevTransformComponent>& prevs;
+        const entt::storage_for_t<HierarchyComponent>& hierarchy;
+    };
+    uint32_t cache_node(Entity e, float alpha, const Stores& s);  // the index in cache_, filled for this frame
+    void collect_particles(float alpha, std::vector<render::Instance>& out, const Stores& s);
     void pose_changed();  // pose every animator whose animation or phase changed since it was posed
 
     entt::registry reg_;
@@ -272,6 +306,12 @@ private:
     int ground_n_ = 0;
     float ground_cell_ = 1, ground_x_ = 0, ground_z_ = 0;
     Entity camera_ = entt::null;
+    std::vector<NodeCache> cache_;
+    uint32_t frame_ = 0, next_version_ = 0;
+    std::vector<uint32_t> touched_step_;
+    std::vector<uint8_t> stale_;
+    std::vector<Entity> touched_;  // touched since the last begin_step
+    uint32_t step_ = 1;            // begin_step() counts up from here
 };
 
 }  // namespace alia::world

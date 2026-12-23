@@ -162,12 +162,18 @@ void World::update_particles(float real_dt) {
     }
 }
 
-void World::collect_particles(float alpha, std::vector<render::Instance>& out, Memo& memo) {
+void World::collect_particles(float alpha, std::vector<render::Instance>& out, const Stores& s) {
     for (auto [e, em] : reg_.view<EmitterComponent>().each()) {
-        if (em.particles.empty() || !active_in_hierarchy(e)) continue;
+        if (em.particles.empty()) continue;
+        const NodeCache& n = cache_[cache_node(e, alpha, s)];
+        if (!n.active) continue;
         const ParticleDef& d = particle_defs_[em.def - 1];
         if (!d.mesh) continue;
-        const glm::mat4 frame = d.local ? world_at(e, alpha, memo) : glm::mat4(1.0f);
+        glm::mat4 frame(1.0f);
+        if (d.local) {
+            const auto& r = n.matrix();  // row-major 3x4
+            frame = {r[0], r[4], r[8], 0, r[1], r[5], r[9], 0, r[2], r[6], r[10], 0, r[3], r[7], r[11], 1};
+        }
         for (const Particle& p : em.particles) {
             const float t = std::clamp(p.age / p.life, 0.0f, 1.0f);
             const float fade = std::clamp(curve(d.fade_over_life, t, 0.0f), 0.0f, 1.0f);

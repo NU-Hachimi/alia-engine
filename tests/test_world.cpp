@@ -399,5 +399,97 @@ int main() {
     bool none = true;
     for (const auto& in : list) none = none && in.mesh != 8;
     check(none && w.emitter(chimney)->particles.size() == smoke_count, "an inactive emitter is neither drawn nor simulated");
+
+    // collect() keeps world matrices from frame to frame: whatever changed, and however, the next frame shows it.
+    w.clear();
+    {
+        auto draw = [&](float alpha) {
+            list.clear();
+            w.collect(alpha, list, frame);
+        };
+        auto x_of = [&](uint32_t mesh) { const render::Instance* in = find(list, mesh); return in ? in->model[3] : -999.0f; };
+        auto a = w.spawn(), b = w.spawn(), leaf = w.spawn();
+        w.set_parent(leaf, a);
+        w.renderer(leaf).mesh = 20;
+        w.transform(a).position = {1, 0, 0};
+        w.transform(b).position = {50, 0, 0};
+        w.transform(leaf).position = {2, 0, 0};
+        w.begin_step();
+        draw(1);
+        draw(0.5f);
+        check(near(x_of(20), 3), "kept: still things stay put");
+        w.transform(leaf).position = {4, 0, 0};  // outside a step (tools, init): no begin_step
+        draw(1);
+        check(near(x_of(20), 5), "kept: a local change outside a step shows");
+        w.transform(a).position = {10, 0, 0};
+        draw(1);
+        check(near(x_of(20), 14), "kept: a parent's change carries to its children");
+        w.set_parent(leaf, b);
+        draw(1);
+        check(near(x_of(20), 54), "kept: a new parent");
+        w.set_active(b, false);
+        draw(1);
+        check(!find(list, 20), "kept: under an inactive parent, not drawn");
+        w.set_active(b, true);
+        draw(1);
+        check(near(x_of(20), 54), "kept: back again");
+        w.destroy(leaf);
+        auto fresh = w.spawn();  // likely the same index, a new version
+        w.renderer(fresh).mesh = 21;
+        w.transform(fresh).position = {7, 0, 0};
+        draw(1);
+        check(near(x_of(21), 7) && !find(list, 20), "kept: an index used again starts afresh");
+        {
+            auto gone = w.spawn();  // moved, then gone, in one step; its index taken by a node moved in that step too
+            w.transform(gone).position = {1, 1, 1};
+            w.destroy(gone);
+            auto next = w.spawn();
+            w.renderer(next).mesh = 23;
+            w.transform(next).position = {30, 0, 0};
+            w.begin_step();
+            draw(0.5f);
+            check(near(x_of(23), 30), "kept: moved before the step began: no slide (an index used again in a step)");
+            w.destroy(next);
+        }
+        // Still under a moving parent: blended along with it, then settled where it ends.
+        w.set_parent(fresh, a);  // keep_world false: local (7, 0, 0) under a at 10
+        w.begin_step();
+        w.transform(a).position = {20, 0, 0};
+        draw(0.5f);
+        check(near(x_of(21), 22), "kept: a still child of a moving parent blends with it");
+        draw(1);
+        check(near(x_of(21), 27), "kept: and lands with it");
+        w.begin_step();
+        draw(0.5f);
+        check(near(x_of(21), 27), "kept: settled when the parent stops");
+        // A still node's matrix is exact whatever alpha (no rounding from mixing a value with itself), and a chain of
+        // arbitrary transforms agrees with world_matrix after changes here and there.
+        std::vector<world::Entity> chain{w.spawn()};
+        for (int k = 1; k < 6; k++) {
+            chain.push_back(w.spawn());
+            w.set_parent(chain.back(), chain[size_t(k - 1)]);
+        }
+        for (size_t k = 0; k < chain.size(); k++) {
+            auto& t = w.transform(chain[k]);
+            t.position = {0.3f * float(k) + 0.1f, -0.7f, 1.3f * float(k)};
+            t.rotation = world::from_ypr(0.37f * float(k), 0.11f, -0.23f * float(k));
+            t.scale = glm::vec3(1.0f + 0.1f * float(k), 0.9f, 1.05f);
+        }
+        w.renderer(chain.back()).mesh = 22;
+        w.begin_step();
+        draw(1);
+        const auto exact = find(list, 22)->model;
+        draw(0.37f);
+        check(find(list, 22)->model == exact, "kept: a still node's matrix is the same at any alpha");
+        w.transform(chain[2]).rotation = world::from_ypr(1.0f, 0.2f, 0.3f);
+        w.transform(chain[4]).position.y += 2;
+        draw(1);
+        const glm::mat4 m = w.world_matrix(chain.back());
+        const float* got = find(list, 22)->model.data();
+        bool same = true;
+        for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 4; col++) same = same && near(got[row * 4 + col], m[col][row]);
+        check(same, "kept: a changed chain agrees with world_matrix");
+    }
     return failures != 0;
 }

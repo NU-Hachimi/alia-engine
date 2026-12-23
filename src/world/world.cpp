@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <unordered_map>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -24,6 +25,7 @@ World::World() = default;
 
 Entity World::spawn() {
     Entity e = reg_.create();
+    if (const uint32_t i = entt::to_entity(e); i < touched_step_.size()) touched_step_[i] = 0;  // the index's last user's
     reg_.emplace<TransformComponent>(e);
     reg_.emplace<PrevTransformComponent>(e);
     reg_.emplace<HierarchyComponent>(e);
@@ -55,6 +57,8 @@ void World::destroy(Entity e) {
 void World::clear() {  // the scene; loaded rigs stay (they are resources)
     reg_.clear();
     camera_ = entt::null;
+    cache_.clear();
+    touched_.clear();
 }
 
 size_t World::count() const { return reg_.view<TransformComponent>().size(); }
@@ -100,8 +104,12 @@ bool World::set_parent(Entity e, Entity parent, bool keep_world) {
 }
 
 bool World::active_in_hierarchy(Entity e) const {
-    for (Entity x = e; x != entt::null; x = reg_.get<HierarchyComponent>(x).parent)
-        if (!reg_.get<HierarchyComponent>(x).active) return false;
+    const auto& hs = *reg_.storage<HierarchyComponent>();
+    for (Entity x = e; x != entt::null;) {
+        const HierarchyComponent& h = hs.get(x);
+        if (!h.active) return false;
+        x = h.parent;
+    }
     return true;
 }
 
@@ -353,7 +361,7 @@ void World::crossfade(Entity root, float seconds) {
     a->blend_from.resize(a->bones.size());
     for (size_t b = 0; b < a->bones.size(); b++)
         if (reg_.valid(a->bones[b])) {
-            const auto& t = transform(a->bones[b]);
+            const auto& t = read_transform(a->bones[b]);
             a->blend_from[b] = {t.position, t.rotation};
         }
     a->blend_time = seconds;
@@ -408,14 +416,24 @@ void World::update_animators(float dt) {
 }
 
 void World::begin_step() {
-    for (auto [e, t, prev] : reg_.view<TransformComponent, PrevTransformComponent>().each()) prev.t = t;
-    for (auto [e, h] : reg_.view<HierarchyComponent>().each()) h.live_at_step = active_in_hierarchy(e);
+    // Previous = current. Only for what was touched since the last step: the rest already agree.
+    const auto& ts = reg_.storage<TransformComponent>();
+    auto& ps = reg_.storage<PrevTransformComponent>();
+    for (Entity e : touched_)
+        if (ps.contains(e) && ts.contains(e)) ps.get(e).t = ts.get(e);
+    touched_.clear();
+    if (++step_ == 0) {  // wrapped (years): no index may look touched in the new step
+        std::fill(touched_step_.begin(), touched_step_.end(), 0u);
+        step_ = 1;
+    }
+    for (auto [e, h] : reg_.storage<HierarchyComponent>().each()) h.live_at_step = active_in_hierarchy(e);
 }
 
 TransformComponent World::blended(Entity e, float alpha) const {
     const auto& cur = reg_.get<TransformComponent>(e);
     if (alpha >= 1.0f || !reg_.get<HierarchyComponent>(e).live_at_step) return cur;  // just back: no slide
     const auto& prev = reg_.get<PrevTransformComponent>(e).t;
+    if (std::memcmp(&prev, &cur, sizeof cur) == 0) return cur;  // still: exactly where it is (a mix may round)
     return {glm::mix(prev.position, cur.position, alpha), glm::slerp(prev.rotation, cur.rotation, alpha),
             glm::mix(prev.scale, cur.scale, alpha)};
 }
@@ -589,17 +607,67 @@ glm::mat4 World::world_matrix(Entity e) {
     return world_at(e, 1.0f, memo);
 }
 
+namespace {
+
+void to_rows(const glm::mat4& m, std::array<float, 12>& r) {
+    for (int row = 0; row < 3; row++)
+        for (int col = 0; col < 4; col++) r[size_t(row * 4 + col)] = m[col][row];  // glm is column-major
+}
+
+glm::mat4 from_rows(const std::array<float, 12>& r) {
+    return {r[0], r[4], r[8], 0, r[1], r[5], r[9], 0, r[2], r[6], r[10], 0, r[3], r[7], r[11], 1};
+}
+
+}  // namespace
+
+uint32_t World::cache_node(Entity e, float alpha, const Stores& s) {
+    const uint32_t i = entt::to_entity(e);
+    if (i >= cache_.size()) cache_.resize(i + 1);
+    if (cache_[i].frame == frame_ && cache_[i].entity == e) return i;
+    const HierarchyComponent& h = s.hierarchy.get(e);
+    const uint32_t pi = h.parent == entt::null ? UINT32_MAX : cache_node(h.parent, alpha, s);  // may grow cache_
+    NodeCache& n = cache_[i];
+    const NodeCache* p = pi == UINT32_MAX ? nullptr : &cache_[pi];
+    if (n.entity != e) n.entity = e, n.version = 0;  // an index used again: nothing kept
+    // Untouched since the step began: the previous transform is the current one (begin_step), so nothing to blend.
+    const bool touched = i < touched_step_.size() && touched_step_[i] == step_;
+    const bool moved = touched && alpha < 1.0f && h.live_at_step &&
+                       std::memcmp(&s.prevs.get(e).t, &s.transforms.get(e), sizeof(TransformComponent)) != 0;
+    n.frame = frame_;
+    n.active = h.active && (!p || p->active);
+    n.moving = moved || (p && p->moving);
+    if (n.moving) {
+        to_rows((p ? from_rows(p->matrix()) : glm::mat4(1.0f)) * compose(blended(e, alpha)), n.now);
+        return i;
+    }
+    const uint32_t pv = p ? p->version : 0;
+    const bool stale = i < stale_.size() && stale_[i];
+    if (n.version == 0 || stale || n.parent != h.parent || n.parent_version != pv) {
+        to_rows((p ? from_rows(p->settled) : glm::mat4(1.0f)) * compose(s.transforms.get(e)), n.settled);
+        if (stale) stale_[i] = 0;
+        n.parent = h.parent;
+        n.parent_version = pv;
+        n.version = ++next_version_;
+    }
+    return i;
+}
+
 void World::collect(float alpha, std::vector<render::Instance>& out, render::FrameDesc& frame) {
     alpha = std::clamp(alpha, 0.0f, 1.0f);
     pose_changed();  // animators changed outside a logic step (tools, init)
-    Memo memo;
+    if (++frame_ == 0) {  // wrapped (years at 60 Hz): forget every frame stamp
+        cache_.clear();
+        frame_ = 1;
+    }
+    const Stores s{reg_.storage<TransformComponent>(), reg_.storage<PrevTransformComponent>(),
+                   reg_.storage<HierarchyComponent>()};
     for (auto [e, r] : reg_.view<MeshRendererComponent>().each()) {
-        if (!r.visible || !r.mesh || r.fade >= 1.0f || !active_in_hierarchy(e)) continue;
-        const glm::mat4 m = world_at(e, alpha, memo);
-        render::Instance in;
+        if (!r.visible || !r.mesh || r.fade >= 1.0f) continue;
+        const NodeCache& n = cache_[cache_node(e, alpha, s)];
+        if (!n.active) continue;
+        render::Instance& in = out.emplace_back();
         in.mesh = r.mesh;
-        for (int row = 0; row < 3; row++)
-            for (int col = 0; col < 4; col++) in.model[size_t(row * 4 + col)] = m[col][row];  // glm is column-major
+        in.model = n.matrix();
         in.tint = r.tint;
         in.light = r.light;
         in.ground_fog = r.ground_fog;
@@ -611,11 +679,10 @@ void World::collect(float alpha, std::vector<render::Instance>& out, render::Fra
             to_ypr(reg_.get<TransformComponent>(e).rotation, &yaw, &pitch, &roll);
             in.spin = roll;
         }
-        out.push_back(in);
     }
-    collect_particles(alpha, out, memo);
+    collect_particles(alpha, out, s);
     if (camera_ != entt::null) {
-        const glm::mat4 m = world_at(camera_, alpha, memo);
+        const glm::mat4 m = from_rows(cache_[cache_node(camera_, alpha, s)].matrix());
         const glm::vec3 fwd = glm::normalize(glm::vec3(m * glm::vec4(0, 0, 1, 0)));
         const auto& c = reg_.get<CameraComponent>(camera_);
         frame.eye = {m[3][0], m[3][1], m[3][2]};
