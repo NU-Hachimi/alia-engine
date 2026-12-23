@@ -111,4 +111,4 @@ keep pictures identical to the source. When a game's vertex bandwidth shows up i
 with int16 positions (per-mesh scale and offset) and packed normals becomes a new colour/position mode, with the
 GPU vertex format to match.
 
-Still to come: atlases and ETC2 in the texture entry (docs/textures.md T3b, T3c).
+Still to come: ETC2 in the texture entry (docs/textures.md T3c); atlases (T3b) are the region table above.

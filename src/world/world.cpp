@@ -604,6 +604,13 @@ void World::collect(float alpha, std::vector<render::Instance>& out, render::Fra
         in.light = r.light;
         in.ground_fog = r.ground_fog;
         in.fade = r.fade;
+        in.billboard = r.billboard;
+        in.uv_rect = r.uv_rect;
+        if (r.billboard == render::Billboard::Full) {
+            float yaw, pitch, roll;
+            to_ypr(reg_.get<TransformComponent>(e).rotation, &yaw, &pitch, &roll);
+            in.spin = roll;
+        }
         out.push_back(in);
     }
     collect_particles(alpha, out, memo);

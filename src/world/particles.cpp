@@ -185,6 +185,8 @@ void World::collect_particles(float alpha, std::vector<render::Instance>& out, M
             in.light = d.light;
             in.ground_fog = d.ground_fog;
             in.fade = fade;
+            in.billboard = d.billboard;
+            in.spin = angle;
             out.push_back(in);
         }
     }

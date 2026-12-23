@@ -77,6 +77,19 @@ struct MeshDesc {
     std::span<const float> uv = {};       // u, v per vertex (textured parts): 0, 0 the image's top-left corner
 };
 
+// Billboards turn to the camera when drawn: the model's rotation is replaced (its position and scale kept), so that
+// the mesh's +Z faces the camera and its +X is the screen's right (a sprite: kit.sprite, a quad in the XY plane).
+enum class Billboard : uint8_t {
+    None,
+    Upright,  // turns about +Y only, stays vertical (HD-2D characters, coins, trees)
+    Full,     // faces the view plane (particles, glows); spin turns it in that plane
+};
+
+struct Instance;
+// A billboard's model for a view looking along `forward` (unit): its position and axis scales kept, its rotation
+// replaced (Billboard above). Nothing for Billboard::None.
+void face_camera(Billboard mode, float spin, const std::array<float, 3>& forward, std::array<float, 12>& model);
+
 struct Instance {
     uint32_t mesh = 0;
     std::array<float, 12> model{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // row-major 3x4: p' = R p + t
@@ -84,6 +97,11 @@ struct Instance {
     Light light = Light::Material;
     bool ground_fog = true;  // false: never sinks into the ground fog (hit flashes), whatever the material says
     float fade = 0;          // 0..1 towards the fog colour; 1 is exactly the fog colour
+    Billboard billboard = Billboard::None;
+    float spin = 0;          // Full billboards: radians in the view plane, counter-clockwise
+    // Textured parts: this part of the texture instead of the material's uv_rect (u0, v0, u1, v1, top-left origin;
+    // a sprite's frame in an atlas, per instance). All 0: the material's.
+    std::array<float, 4> uv_rect{0, 0, 0, 0};
 };
 
 struct DirLight {
@@ -200,6 +218,9 @@ private:
         std::vector<Part> parts;
     };
     static bool check_material(const Material& m, std::string* error);
+    // The instances with every billboard's rotation replaced (in faced_); the same span when there is none.
+    std::span<const Instance> face_camera(std::span<const Instance> instances, const std::array<float, 3>& forward);
+    std::vector<Instance> faced_;
     bool build(rhi::Device& dev, Mesh& m, const MeshDesc& desc, std::string* error);
     void draw_hud(rhi::Device& dev, std::span<const HudCmd> hud);
 

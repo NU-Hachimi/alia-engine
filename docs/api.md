@@ -117,7 +117,7 @@ ae.run(Game(), argv=sys.argv[1:], title="Game", fixed_hz=60, app_id="com.example
 | `e.world`、`e.actions`、`e.audio`、`e.motion`、`e.rumble(...)` | 世界（§3）、输入动作、声音和体感（§7）；常用的相机、角色控制器在 `alia_kit`（§7.1） |
 | `e.particles(...)` | 粒子模板（§6） |
 | `e.frame` | 天空、雾、灯、叠色，帧与帧之间保留（下表）；相机字段跟着 `w.camera`（§3），用世界的相机就不用管 |
-| `e.draw(mesh, model, tint=0, light=ae.Light.MATERIAL, fade=0, ground_fog=True)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2） |
+| `e.draw(mesh, model, tint=0, light=ae.Light.MATERIAL, fade=0, ground_fog=True, billboard="none", spin=0, uv_rect=None)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2）；`billboard`、`spin`、`uv_rect` 见 §3.3（main 上新加的） |
 | `e.hud_rect(x, y, w, h, color)`、`e.hud_text(x, y, text, color, scale, shadow)` | 场景像素坐标，颜色 0xRRGGBBAA |
 | `e.lens`、`e.hud_lens(x, y, w, h, fit=False, color=…)` | 掌机的相机（`docs/camera.md`，main 上新加的）：打开、状态、拍照（可以连游戏画面一起拍：照片模式）；相机画面画进 HUD 的框里 |
 | `e.load_texture(path 或 bytes, max_size=2048, filter="nearest", wrap="clamp", mipmaps=False)`、`e.load_texture_async(...)`、`e.create_texture(w, h, rgba, ...)`、`e.hud_image(tex, x, y, w, h, fit=False, color=…, src=None)` | 纹理和 HUD 里的图片（`docs/textures.md`，main 上新加的）：PNG / JPEG；资源包里的纹理用 `load_assets` |
@@ -178,13 +178,15 @@ box = e.create_mesh(kit.textured_box(1, 1, 1, crate))                 # 网格�
 w = e.world
 rock = w.spawn(meshes["rock_a"], position=(x, y, z), yaw=1.2, scale=2.0, tint=0)   # 常驻，直到 destroy()
 # 全部参数和默认值：spawn(mesh=0, name="", parent=None, position=(0, 0, 0), yaw=0, pitch=0, roll=0, scale=1,
-#                        tint=0, fade=0, light=ae.Light.MATERIAL, ground_fog=True, visible=True, active=True)
+#                        tint=0, fade=0, light=ae.Light.MATERIAL, ground_fog=True, visible=True, active=True,
+#                        billboard="none", uv_rect=None)                     # 最后两个：§3.3
 base = w.spawn(name="base")                                     # 没有网格：空物体，当父节点
 arm = w.spawn(meshes["arm"], parent=base, position=(0, 1.3, 0)) # 位置、旋转、缩放都相对父节点
 
 rock.position = (x, y, z)            # 属性：position、rotation（四元数 x y z w）、yaw / pitch / roll、
 rock.yaw += 0.1                      #       set_rotation(yaw, pitch, roll)、scale（数或 (x, y, z)）、
-rock.visible, rock.tint, rock.fade = False, 26, 0.5   # mesh、visible、tint、fade、light、ground_fog、name、parent
+rock.visible, rock.tint, rock.fade = False, 26, 0.5   # mesh、visible、tint、fade、light、ground_fog、name、parent、
+                                     #       billboard、uv_rect（§3.3）
 rock.world_position                  # 当前的世界位置（不插值）
 rock.teleport()                      # 这一步不从上一步滑过去（瞬移以后调用）
 rock.destroy()                       # 连同子物体；之后再用会报错（rock.alive 是 False）
@@ -235,6 +237,27 @@ rigs["pc"].attach_position("hand", anim, phase)                    # 不生成�
 - `keep_world`：新的局部变换 = 新父节点世界矩阵的逆 × 原来的世界矩阵，再分解成位置、旋转、缩放。旋转和统一缩放是精确的；带旋转的非均匀缩放父节点会产生切变，分解不出来，只能近似（Unity 也一样）。
 - 上一步的变换也按同样的方法换算到新父节点下，所以换父节点那一步照常插值，不会顿一下。
 - 不能挂到自己的子孙下面（报错）。
+
+### 3.3 公告板和精灵（HD-2D）
+
+像素画的精灵放在 3D 世界里，画的时候转向相机（`docs/textures.md` §5 T3d，main 上新加的）：
+
+```python
+tex = e.load_assets("assets/sprites.apak").textures["sprites"]           # 图集：tex.regions = {"coin0": (u0, v0, u1, v1), ...}
+mat = e.create_material(ae.Material(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=tex,
+                                    alpha_mode=ae.AlphaMode.CUTOUT))      # 像素画：nearest（默认）+ CUTOUT
+hero = w.spawn(e.create_mesh(kit.sprite(1.0, 1.5, mat)), position=(x, 0, z), billboard="upright")   # 脚在 position
+walk = kit.Flipbook(kit.frames(tex.regions, "walk"), fps=8)               # walk0、walk1 …，按数字排
+walk.update(dt); walk.apply(hero)                                         # hero.uv_rect = 这一帧
+e.draw(coin, model, billboard="full", spin=a, uv_rect=tex.regions["spark"])   # 不是世界物体也行
+```
+
+- **`billboard`**：`"none"`（默认）；`"upright"` 只绕 +Y 转、保持竖直（人物、道具、树；相机往下看时会压扁）；`"full"` 躺在视平面里，
+  按物体的 `roll`（`draw` 的 `spin`）在平面里转（火花、光斑）。按相机的朝向转（一排精灵互相平行），网格的 +Z 对着相机、+X 是屏幕右边
+  （`kit.sprite` 就是这样做的），缩放保留。只改画出来的样子：碰撞体、`world_position`、子物体都按没转时的变换。
+- **`uv_rect`**：这个物体在纹理材质的纹理里用哪一块，`(u0, v0, u1, v1)`，左上角原点，和材质的 `uv_rect` 一样；`None`（默认）用材质的。
+  换帧不用 `update_material`，同一个网格的物体各放各帧仍然是一次 instanced draw。只对纹理材质起作用。
+- **粒子**：`e.particles(..., billboard="full")`（§6），每个粒子按自己的旋转转。
 
 ## 4. 动画
 
@@ -331,12 +354,14 @@ fx.time_scale = 0.25                                          # 慢动作；0 �
 fx.count, fx.clear(), fx.active = False                       # 关掉：不模拟也不画
 ```
 
-- **默认值**：`particles(mesh, lifetime=1, speed=0, velocity=(0, 0, 0), size=1, rotation=0, spin=0, gravity=0, drag=0, max_particles=64, local=False, shape="point", radius=0, angle=0.5, size_over_life=None, fade_over_life=None, tint=0, tint_over_life=None, ground="through", bounce=0.4, light=MATERIAL, ground_fog=True)`；`spawn_emitter(particles, parent=None, position=(0, 0, 0), yaw=0, pitch=0, rate=0, seed=0)`。上面例子里的值不是默认值。
+- **默认值**：`particles(mesh, lifetime=1, speed=0, velocity=(0, 0, 0), size=1, rotation=0, spin=0, gravity=0, drag=0, max_particles=64, local=False, shape="point", radius=0, angle=0.5, size_over_life=None, fade_over_life=None, tint=0, tint_over_life=None, ground="through", bounce=0.4, light=MATERIAL, ground_fog=True, billboard="none")`；`spawn_emitter(particles, parent=None, position=(0, 0, 0), yaw=0, pitch=0, rate=0, seed=0)`。上面例子里的值不是默认值。
 - **单位**：`lifetime` 秒；`speed`、`velocity` 米/秒（`velocity` 在发射器的坐标系里）；`gravity` 是 9.8 m/s² 的倍数（1 就是地球重力）；`drag` 每秒的减速比例；`size` 乘在网格本身的大小上（单位球的网格 `size=0.1` 就是 10 cm）；`spin`、`rotation`、`angle` 弧度；`fade` 0 是原色、1 是完全融进雾色（不画）；`tint` 是调色板索引，0 是"不换色"。
 - 范围参数是一个数或 `(lo, hi)`；曲线是 `[(t, 值)]`，t 是寿命的 0..1，分段线性、两头保持；`tint_over_life` 是阶梯（调色板索引不插值）。
 - 每步在动画之后模拟（`World::update_particles`），粒子记着上一步的位置，画的时候和别的物体一样插值。满了（`max_particles`）就挤掉最老的：新的效果更要紧（Megalith 原来的 `MAX_SPARKS` 也是这样）。
 - 粒子画成普通的网格实例，同一个模板的粒子被渲染器合成一次 instanced draw（`architecture.md` §6.2）。`fade` 到 1 的不画。
 - 落地只对世界空间的粒子（`local=False`）生效，用 §5 的高度图。
+- **公告板粒子**：`billboard="full"`（或 `"upright"`）让每个粒子转向相机（§3.3），网格用 `kit.sprite`，材质的 `uv_rect` 指着图集里的一块
+  （火花、烟）；`rotation`、`spin` 是它在视平面里的转角（main 上新加的）。
 
 - **确定性**：每个发射器有自己的随机种子，模拟在固定步长里做，所以无窗口截图和测试可以复现。
 - **预算**：板上实测见 `architecture.md` §6.2（1000–2000 个网格粒子约 1–2 ms）。
@@ -451,6 +476,9 @@ kit.cylinder(radius, height, colour, segments=10, cap=None)  # 立着的圆柱�
 kit.plane(width, depth, colour, divisions=1, checker=None, tiles=None)   # y=0 的平地，checker 给了就是棋盘格；tiles：带纹理时铺几遍
 kit.quad(width, height, material, centre=(0, 0, 0), tiles=1) # 立着的矩形，朝 -Z，纹理正着贴：牌子、屏幕、树叶片（main 上新加的）
 kit.textured_box(sx, sy, sz, material, centre=(0, 0, 0))     # 每个面贴整张纹理的箱子（main 上新加的）
+kit.sprite(width=1, height=1, material=None, pivot=(0.5, 0))  # 精灵：朝 +Z 的方片，给公告板用（§3.3）；pivot 从左下角算，默认底边中点
+kit.frames(tex.regions, "coin")           # 图集里 coin0、coin1 … 按数字排的 uv rect 列表（main 上新加的）
+book = kit.Flipbook(frames, fps=10, loop=True, offset=0)     # 帧动画：book.update(dt)、book.rect、book.frame、book.done、book.apply(node)
 height = kit.hills(seed=1, amplitude=2.0, scale=0.06, octaves=3)   # 函数 (x, z) -> y：起伏的山坡，同一个 seed 一样
 t = kit.Terrain(e, size=64, cell=4, height=height, colours=(21, 20), centre=(0, 0))  # 画地面 + set_ground
 kit.environment(e, "dusk")                                # day / dusk / night / overcast：天空、雾、太阳、角色光

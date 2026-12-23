@@ -58,7 +58,12 @@ layout(location = 6) in vec4 a_extra;
 #define ROW2 a_row2
 #define TINT a_extra.x
 #define FADE a_extra.y
+#ifdef TEXTURED
+layout(location = 8) in vec4 a_uv_rect;  // x, y, w, h; w = 0: the material's (u_uv)
+#define UV_RECT (a_uv_rect.z != 0.0 ? a_uv_rect : u_uv)
+#endif
 #else
+#define UV_RECT u_uv
 #define ROW0 u_model[0]
 #define ROW1 u_model[1]
 #define ROW2 u_model[2]
@@ -104,7 +109,8 @@ void main() {
     float shade = ambient + diffuse * max(0.0, -dot(n, u_light.xyz));
 #ifdef TEXTURED
     v_color = c;
-    v_uv = u_uv.xy + a_uv * u_uv.zw;
+    vec4 r = UV_RECT;
+    v_uv = r.xy + a_uv * r.zw;
     v_shade = shade;
     v_k = k;
 #else
@@ -122,9 +128,10 @@ const char* kTexMeshVs = "#version 300 es\n#define TEXTURED 1\nprecision highp f
 const char* kTexMeshInstancedVs =
     "#version 300 es\n#define TEXTURED 1\n#define INSTANCED 1\nprecision highp float;\n" MESH_PARAMS MESH_VS_BODY;
 
-struct InstanceData {  // attributes 3-6 of the instanced mesh pipeline
+struct InstanceData {  // attributes 3-6 (and 8, textured) of the instanced mesh pipeline
     float model[12];
     float tint, fade, unused[2];
+    float uv_rect[4];  // x, y, w, h; w = 0: the material's
 };
 
 const char* kMeshFs = "#version 300 es\nprecision highp float;\n" MESH_PARAMS R"(
@@ -361,7 +368,8 @@ bool HandheldPipeline::init(rhi::Device& dev, int width, int height, std::string
     tex_inst.vertex_source = kTexMeshInstancedVs;
     tex_inst.fragment_source = kTexMeshFs;
     tex_inst.attribs[7] = {7, rhi::AttribType::Float2, offsetof(Vertex, uv)};
-    tex_inst.attrib_count = 8;
+    tex_inst.attribs[8] = {8, rhi::AttribType::Float4, uint32_t(offsetof(InstanceData, uv_rect)), true};
+    tex_inst.attrib_count = 9;
     tex_inst.cull_back = true;
     tex_inst.name = "tex-instanced";
     if (tex_blend_) tex_instanced_ = dev.create_pipeline(tex_inst, error);
@@ -626,6 +634,45 @@ void HandheldPipeline::render(rhi::Device& dev, const FrameDesc& f, std::span<co
     render_into(dev, target_, w_, h_, f, instances, hud);
 }
 
+void face_camera(Billboard mode, float spin, const std::array<float, 3>& forward, std::array<float, 12>& m) {
+    if (mode == Billboard::None) return;
+    const glm::vec3 f(forward[0], forward[1], forward[2]);
+    glm::vec3 right, up;
+    if (mode == Billboard::Upright) {
+        up = glm::vec3(0, 1, 0);
+        right = glm::vec3(-f.z, 0, f.x);  // screen-right on the ground: cross(forward, up)
+        if (glm::length(right) < 1e-5f) right = glm::vec3(-1, 0, 0);  // looking straight down or up
+    } else {
+        right = glm::cross(f, glm::vec3(0, 1, 0));
+        if (glm::length(right) < 1e-5f) right = glm::vec3(-1, 0, 0);
+        right = glm::normalize(right);
+        up = glm::cross(right, f);
+        if (spin != 0) {
+            const float c = std::cos(spin), s = std::sin(spin);
+            const glm::vec3 r = right * c + up * s;
+            up = up * c - right * s;
+            right = r;
+        }
+    }
+    right = glm::normalize(right);
+    const glm::vec3 back = glm::cross(right, up);  // the mesh's +Z: towards the camera
+    const float sx = std::hypot(m[0], m[4], m[8]), sy = std::hypot(m[1], m[5], m[9]), sz = std::hypot(m[2], m[6], m[10]);
+    for (int row = 0; row < 3; row++) {
+        m[size_t(row * 4 + 0)] = right[row] * sx;
+        m[size_t(row * 4 + 1)] = up[row] * sy;
+        m[size_t(row * 4 + 2)] = back[row] * sz;
+    }
+}
+
+std::span<const Instance> HandheldPipeline::face_camera(std::span<const Instance> instances,
+                                                        const std::array<float, 3>& forward) {
+    if (std::none_of(instances.begin(), instances.end(), [](const Instance& in) { return in.billboard != Billboard::None; }))
+        return instances;
+    faced_.assign(instances.begin(), instances.end());
+    for (Instance& in : faced_) render::face_camera(in.billboard, in.spin, forward, in.model);
+    return faced_;
+}
+
 void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W, int H, const FrameDesc& f,
                                    std::span<const Instance> instances, std::span<const HudCmd> hud) {
     stats_ = {};
@@ -643,6 +690,7 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         planes[2 * i + 1] = t[3] - t[i];
     }
     for (glm::vec4& p : planes) p /= glm::length(glm::vec3(p));
+    instances = face_camera(instances, {fwd.x, fwd.y, fwd.z});
 
     rhi::PassDesc pass;
     pass.target = target;
@@ -727,6 +775,9 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
             bound = want;
         }
         bind_material_texture(mat);
+        if (in.uv_rect[2] != in.uv_rect[0])  // the instance's part of the texture (a sprite's frame)
+            p.uv[0] = in.uv_rect[0], p.uv[1] = in.uv_rect[1], p.uv[2] = in.uv_rect[2] - in.uv_rect[0],
+            p.uv[3] = in.uv_rect[3] - in.uv_rect[1];
         std::memcpy(p.model, in.model.data(), sizeof p.model);
         const Light light = in.light == Light::Material ? mat.light : in.light;
         const bool unlit = light == Light::Unlit || mat.shading == Shading::Unlit;
@@ -801,6 +852,9 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
                 std::memcpy(d.model, in->model.data(), sizeof d.model);
                 d.tint = in->tint ? float(in->tint % kPaletteSize) : -1.0f;
                 d.fade = std::clamp(in->fade, 0.0f, 1.0f);
+                if (in->uv_rect[2] != in->uv_rect[0])
+                    d.uv_rect[0] = in->uv_rect[0], d.uv_rect[1] = in->uv_rect[1],
+                    d.uv_rect[2] = in->uv_rect[2] - in->uv_rect[0], d.uv_rect[3] = in->uv_rect[3] - in->uv_rect[1];
                 data.push_back(d);
             }
     if (!data.empty()) {

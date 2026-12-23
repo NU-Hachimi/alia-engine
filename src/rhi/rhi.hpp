@@ -77,7 +77,7 @@ struct VertexAttrib {
     uint32_t offset = 0;
     bool per_instance = false;  // read from the instance buffer, once per instance (instance_stride)
 };
-constexpr int kMaxAttribs = 8;
+constexpr int kMaxAttribs = 10;  // also the highest location + 1 (GLES 3.0 has at least 16)
 
 struct PipelineDesc {
     const char* vertex_source = nullptr;

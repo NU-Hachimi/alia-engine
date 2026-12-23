@@ -13,7 +13,8 @@ and Megalith each wrote for themselves before.
 import math
 from array import array
 
-__all__ = ["FollowCamera", "FlyCamera", "FirstPersonCamera", "stick_to_world", "Tilt", "GyroAim", "GroundMover", "Smoothed", "Gaze",
+__all__ = ["FollowCamera", "FlyCamera", "FirstPersonCamera", "stick_to_world", "Tilt", "GyroAim", "GroundMover",
+           "sprite", "frames", "Flipbook", "Smoothed", "Gaze",
            "world_to_screen", "text_width", "say", "centred", "Pool",
            "box", "sphere", "cylinder", "plane", "hills", "Terrain", "environment", "ENVIRONMENTS",
            "wrap_angle", "angle_between", "turn_towards", "aim", "yaw_to", "forward", "right",
@@ -647,6 +648,65 @@ def quad(width=1.0, height=1.0, material=None, centre=(0.0, 0.0, 0.0), tiles=1, 
     p = [cx + w, cy - h, cz, cx - w, cy - h, cz, cx - w, cy + h, cz, cx + w, cy + h, cz]  # seen from -Z: +X is on the left
     uv = [0, ty, tx, ty, tx, 0, 0, 0]
     return _mesh(p, [0, 1, 2, 0, 2, 3], [colour, colour], material, uv)
+
+
+def sprite(width=1.0, height=1.0, material=None, pivot=(0.5, 0.0), colour=1):
+    """A sprite: a rectangle facing +Z with +X to its right, the way billboards are turned to the camera (Node
+    billboard='upright' for HD-2D characters and props, 'full' for particles). pivot: the point of the picture at
+    the node's position, (0..1, 0..1) from its bottom-left; default the middle of the bottom edge (feet on the
+    ground). For pixel art: a CUTOUT texture material with nearest filtering, and a size of (pixels / pixels per
+    metre). The frame comes from the node's uv_rect (Flipbook)."""
+    x0, y0 = -width * pivot[0], -height * pivot[1]
+    x1, y1 = x0 + width, y0 + height
+    p = [x0, y0, 0.0, x1, y0, 0.0, x1, y1, 0.0, x0, y1, 0.0]
+    uv = [0, 1, 1, 1, 1, 0, 0, 0]  # the picture's top-left at the top-left
+    return _mesh(p, [0, 1, 2, 0, 2, 3], [colour, colour], material, uv)
+
+
+def frames(regions, prefix):
+    """An atlas's regions named prefix + number (coin0, coin1 ... coin11), in number order: Texture.regions in,
+    a list of uv rects out (a Flipbook's frames)."""
+    found = []
+    for name, rect in regions.items():
+        rest = name[len(prefix):]
+        if name.startswith(prefix) and rest.isdigit():
+            found.append((int(rest), rect))
+    return [rect for _, rect in sorted(found)]
+
+
+class Flipbook:
+    """Frame animation for sprites: a list of uv rects (kit.frames(tex.regions, "coin")) played at fps.
+
+        spin = kit.Flipbook(kit.frames(tex.regions, "coin"), fps=12)
+        spin.update(dt); node.uv_rect = spin.rect      # or spin.apply(node); several nodes can share one
+    offset: start this many frames in (coins that don't turn in step); loop False holds the last frame (done).
+    """
+
+    def __init__(self, frames, fps=10.0, loop=True, offset=0.0):
+        if not frames:
+            raise ValueError("Flipbook: no frames")
+        self.frames, self.fps, self.loop = list(frames), fps, loop
+        self.time = offset / fps if fps else 0.0
+
+    @property
+    def frame(self):
+        n = int(self.time * self.fps)
+        return n % len(self.frames) if self.loop else min(n, len(self.frames) - 1)
+
+    @property
+    def rect(self):
+        return self.frames[self.frame]
+
+    @property
+    def done(self):
+        return not self.loop and self.time * self.fps >= len(self.frames)
+
+    def update(self, dt):
+        self.time += dt
+        return self.rect
+
+    def apply(self, node):
+        node.uv_rect = self.rect
 
 
 def textured_box(sx=1.0, sy=1.0, sz=1.0, material=None, centre=(0.0, 0.0, 0.0), tiles=1, colour=1):

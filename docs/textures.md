@@ -1,7 +1,8 @@
 # 纹理
 
 > **规划定于 2026-11-04**（用户确认：按 T1 → T2 → T3 的顺序，默认 `nearest` 过滤；T3 再分成 a → b → c → d，读回材质、`load_assets`、
-> 引擎自带 etcpak 也是那天定的）。**T1、T2、T3a、T3b 已经做了**（main 上，还没发布）；T3c–d 是计划，做的时候按这里来，改了计划就改这份文档。
+> 引擎自带 etcpak 也是那天定的）。**T1、T2、T3a、T3b、T3d 已经做了**（main 上，还没发布；T3d 在 2026-12-22 提到 T3c 前面，扩成公告板和
+HD-2D 精灵，和 T3b 的图集一起测）；T3c 是计划，做的时候按这里来，改了计划就改这份文档。
 
 引擎原来没有纹理：材质只有调色板色和顶点色，网格没有 UV，HUD 只能画矩形、文字和相机画面。下面把用到纹理的几件事放在一起规划：
 图片（相册、照片、截图）、带纹理的材质、相机画面当纹理、HUD 里的图片和以后的精灵（E7）、公告板粒子。它们共用同一个"纹理"对象。
@@ -91,7 +92,7 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 - **释放**：`tex.destroy()`、`e.destroy_material(id)`、`e.destroy_mesh(id)`，和代码里建的一样。
 - 测试：`tests/test_pack_textures.py`。
 
-## 5. 图集（T3b，已做）、压缩、公告板粒子（T3c–d，计划）
+## 5. 图集（T3b，已做）、公告板和 HD-2D 精灵（T3d，已做）、压缩（T3c，计划）
 
 - **图集（T3b，2026-12-22）**：打包时把小图拼成一张纹理，纹理条目后面带一张区域表（`formats.md` 类型 4）。
   ```python
@@ -115,11 +116,32 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 - **ETC2 压缩（T3c）**：GLES 3.0 必有，板子不支持 BC。显存和带宽是 RGBA8 的 1/4（RGBA）到 1/8（RGB）。打包时压缩：编码器用 etcpak（BSD，C++），
   源码放进 `third_party/`，和引擎一起在运行时镜像里编成打包工具用的小程序（不用系统侧改镜像）。纹理条目加一个格式值；mipmap 也在打包时做好。
   PC 上的 GL 一般也能读 ETC2（模拟器、测试照常）。`load_texture` 的 PNG / JPEG 路径不变。
-- **公告板粒子（T3d）**：`api.md` §6 的粒子从小网格变成朝相机的方片 + 一张纹理（默认一个软边的圆），加法或普通混合。
+- **公告板和 HD-2D 精灵（T3d，2026-12-22）**：像素画的精灵放在 3D 世界里（HD-2D），画的时候转向相机。原计划只做"公告板粒子"
+  （方片 + 默认的软边圆，加法混合）；提前做时扩成任何实例都能当公告板，粒子只是其中一种。
+  ```python
+  tex = e.load_assets("assets/sprites.apak").textures["sprites"]       # 一张图集（T3b）：coin0 … coin11、spark
+  mat = e.create_material(ae.Material(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=tex,
+                                      alpha_mode=ae.AlphaMode.CUTOUT))
+  coin = e.create_mesh(kit.sprite(1.0, 1.0, mat, pivot=(0.5, 0.5)))   # 朝 +Z 的方片，+X 在它右边
+  node = w.spawn(coin, position=(x, 1, z), billboard="upright")
+  spin = kit.Flipbook(kit.frames(tex.regions, "coin"), fps=12)
+  spin.update(dt); node.uv_rect = spin.rect                            # 每个物体自己的一帧，材质不用变
+  ```
+  - **两种**：`upright` 只绕 +Y 转、保持竖直（人物、道具、树：HD-2D 的做法，相机往下看时会压扁，脚还在地上）；`full` 整个躺在视平面里，
+    按物体的 `roll`（粒子按各自的旋转）在平面里转（火花、烟、光斑）。都按相机的**朝向**转，不是按到相机的连线，所以一排精灵是平行的，
+    不会在画面边上扭过去。网格的 +Z 对着相机、+X 是屏幕右边，模型的缩放保留，位置不动。
+  - **在哪转**：渲染器建好视锥以后、按网格分组以前，把实例的模型矩阵换掉（`HandheldPipeline::face_camera`），所以单个画和 instanced
+    都一样，碰撞体、`world_position`、子物体不受影响（公告板物体的子物体还是按它没转时的变换挂着）。
+  - **每个实例的 `uv_rect`**：`Node.uv_rect`、`draw(uv_rect=)`，`None` 用材质的。instanced 的纹理管线多一个实例属性（第 8 个，
+    `kMaxAttribs` 从 8 变成 10），所以一排各放各帧的硬币还是一次 draw；只对纹理材质起作用。
+  - **粒子**：`e.particles(..., billboard="full")`，网格用 `kit.sprite`、材质的 `uv_rect` 指着图集里的一块（`tex.regions["spark"]`）。
+    加法混合和默认的软边圆还没做：要的时候是材质的一个混合方式，不是粒子的事。
+  - 沙盒的 SPRITES 一排：`pipeline/coin.py` 画 16×16 的硬币转一圈（12 帧）和火花，`alia assets` 拼成 `assets/sprites.apak`。
+    测试：`tests/test_billboards.py`（各个 yaw 下的方向、往下看时两种的区别、spin、缩放、单个和 instanced 的 `uv_rect`、粒子）。
 
 ## 6. 也会用到纹理的
 
-- **公告板粒子**（`api.md` §8）：朝相机的方块 + 一张软边的圆，加法混合。
+- **公告板粒子**（§5 T3d，`api.md` §6）：`billboard="full"` 的粒子 + 图集里的一块；加法混合以后做。
 - **字体**：中文字体是一张字形图集（E7）。
 - **StellarAlia 导出**（E6）：底色贴图 → 纹理材质。
 
@@ -131,10 +153,10 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 | T2 ✅ | 网格 UV、`TEXTURE` 材质、`CUTOUT`、平铺、相机画面贴在物体上 | 3D 游戏的贴图、树叶、电视屏幕 |
 | T3a ✅ | 资源包里的纹理（`load_assets`）、材质按名字引用纹理、`e.material(id)`、mipmap | 手绘资产 |
 | T3b ✅ | 图集（`add_atlas`、`atlas = {...}`、材质写 `图集/区域`、`tex.regions`） | UI、精灵、E7 的 2D |
+| T3d ✅ | 公告板（`upright` / `full`）、每个实例的 `uv_rect`、`kit.sprite` / `frames` / `Flipbook`、公告板粒子（2026-12-22 提前） | HD-2D 精灵、火花、烟 |
 | T3c | ETC2 压缩 | 纹理多的正式游戏 |
-| T3d | 公告板粒子 | 火花、烟、魔法 |
 
 每一步都在 main 上，只加不改；发布时（和其他库一起）写进 api.md。
 
 导入外部美术（glTF、PNG、`alia assets`）是另一条线，见 `docs/import.md`：I1 已经做了，T3b 的图集和 T3c 的 ETC2 都接在它的
-`alia assets` 上；I2（节点层级、插件构建、预算）排在 T3d 之后（2026-12-22 定），因为预算要按 ETC2 的真实大小算。
+`alia assets` 上；I2（节点层级、插件构建、预算）排在最后、T3c 之后（2026-12-22 定），因为预算要按 ETC2 的真实大小算。

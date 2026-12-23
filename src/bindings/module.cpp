@@ -351,6 +351,26 @@ struct PyAudio {
     nb::object engine_obj;
     runtime::Engine& e() const { return nb::cast<PyEngine&>(engine_obj).get(); }
 };
+render::Billboard billboard_of(const std::string& v) {
+    if (v == "none") return render::Billboard::None;
+    if (v == "upright") return render::Billboard::Upright;
+    if (v == "full") return render::Billboard::Full;
+    throw nb::value_error(("alia_engine: billboard 'none', 'upright' or 'full', not " + v).c_str());
+}
+const char* billboard_name(render::Billboard b) {
+    return b == render::Billboard::Upright ? "upright" : b == render::Billboard::Full ? "full" : "none";
+}
+std::array<float, 4> uv_rect_of(nb::handle v) {  // None: the material's
+    if (v.is_none()) return {0, 0, 0, 0};
+    auto r = nb::cast<std::array<float, 4>>(v);
+    if (r[2] == r[0]) throw nb::value_error("alia_engine: uv_rect (u0, v0, u1, v1) with u1 != u0, or None");
+    return r;
+}
+nb::object uv_rect_obj(const std::array<float, 4>& r) {
+    if (r[2] == r[0]) return nb::none();
+    return nb::make_tuple(r[0], r[1], r[2], r[3]);
+}
+
 struct PyMotion {
     nb::object engine_obj;
     runtime::Motion& m() const { return nb::cast<PyEngine&>(engine_obj).get().motion(); }
@@ -658,6 +678,14 @@ NB_MODULE(alia_engine, m) {
         .def_prop_rw("light", [](PyNode& n) { return n.r().light; }, [](PyNode& n, render::Light v) { n.r().light = v; })
         .def_prop_rw("ground_fog", [](PyNode& n) { return n.r().ground_fog; },
                      [](PyNode& n, bool v) { n.r().ground_fog = v; })
+        .def_prop_rw("billboard", [](PyNode& n) { return billboard_name(n.r().billboard); },
+                     [](PyNode& n, const std::string& v) { n.r().billboard = billboard_of(v); },
+                     "'none'; 'upright': turns about +Y to face the camera (HD-2D sprites); 'full': faces the view, "
+                     "turned in it by roll. The mesh's +Z faces the camera, +X is screen-right (kit.sprite).")
+        .def_prop_rw("uv_rect", [](PyNode& n) { return uv_rect_obj(n.r().uv_rect); },
+                     [](PyNode& n, nb::handle v) { n.r().uv_rect = uv_rect_of(v); }, nb::arg("uv_rect").none(),
+                     "This node's part of its textured materials' texture, (u0, v0, u1, v1), instead of the "
+                     "material's uv_rect: a sprite's frame (Texture.regions[...]). None: the material's.")
         .def_prop_rw("name", [](PyNode& n) { return n.w().tag(n.entity).name; },
                      [](PyNode& n, std::string v) { n.w().tag(n.entity).name = std::move(v); })
         .def_prop_rw(
@@ -1439,8 +1467,11 @@ NB_MODULE(alia_engine, m) {
             "spawn",
             [](PyWorld& pw, uint32_t mesh, const std::string& name, std::optional<PyNode*> parent,
                std::array<float, 3> position, float yaw, float pitch, float roll, nb::object scale, uint8_t tint,
-               float fade, render::Light light, bool ground_fog, bool visible, bool active) {
+               float fade, render::Light light, bool ground_fog, bool visible, bool active, const std::string& billboard,
+               nb::handle uv_rect) {
                 world::World& w = pw.w();
+                const render::Billboard bb = billboard_of(billboard);
+                const std::array<float, 4> uv = uv_rect_of(uv_rect);
                 world::Entity e = w.spawn();
                 w.set_active(e, active);
                 auto& t = w.transform(e);
@@ -1451,7 +1482,7 @@ NB_MODULE(alia_engine, m) {
                     w.destroy(e);
                     throw nb::value_error("alia_engine: bad parent");
                 }
-                if (mesh) w.renderer(e) = {mesh, tint, fade, light, ground_fog, visible};
+                if (mesh) w.renderer(e) = {mesh, tint, fade, light, ground_fog, visible, bb, uv};
                 if (!name.empty()) w.tag(e).name = name;
                 w.teleport(e);
                 return PyNode{pw.engine_obj, e};
@@ -1459,7 +1490,9 @@ NB_MODULE(alia_engine, m) {
             "mesh"_a = 0, "name"_a = "", "parent"_a = nb::none(), "position"_a = std::array<float, 3>{0, 0, 0},
             "yaw"_a = 0.0f, "pitch"_a = 0.0f, "roll"_a = 0.0f, "scale"_a = nb::cast(1.0f), "tint"_a = 0,
             "fade"_a = 0.0f, "light"_a = render::Light::Material, "ground_fog"_a = true, "visible"_a = true,
-            "active"_a = true, "A new node (mesh 0: an empty node, e.g. a parent). Stays until destroy().")
+            "active"_a = true, "billboard"_a = "none", "uv_rect"_a = nb::none(),
+            "A new node (mesh 0: an empty node, e.g. a parent). Stays until destroy(). billboard, uv_rect: as the "
+            "Node's (sprites).")
         .def(
             "spawn_rig",
             [](PyWorld& pw, PyRig& rig, std::optional<PyNode*> parent, std::array<float, 3> position, float yaw,
@@ -1680,7 +1713,7 @@ NB_MODULE(alia_engine, m) {
                nb::handle size, nb::handle rotation, nb::handle spin, float gravity, float drag, uint32_t max_particles,
                bool local, const std::string& shape, float radius, float angle, nb::handle size_over_life,
                nb::handle fade_over_life, uint8_t tint, nb::handle tint_over_life, const std::string& ground, float bounce,
-               render::Light light, bool ground_fog) {
+               render::Light light, bool ground_fog, const std::string& billboard) {
                 using D = world::ParticleDef;
                 D d;
                 d.mesh = mesh;
@@ -1707,14 +1740,16 @@ NB_MODULE(alia_engine, m) {
                 d.bounce = bounce;
                 d.light = light;
                 d.ground_fog = ground_fog;
+                d.billboard = billboard_of(billboard);
                 return PyParticles{self, nb::cast<PyEngine&>(self).get().world().add_particles(std::move(d))};
             },
             "mesh"_a, "lifetime"_a = 1.0f, "speed"_a = 0.0f, "velocity"_a = std::array<float, 3>{0, 0, 0}, "size"_a = 1.0f,
             "rotation"_a = 0.0f, "spin"_a = 0.0f, "gravity"_a = 0.0f, "drag"_a = 0.0f, "max_particles"_a = 64u,
             "local"_a = false, "shape"_a = "point", "radius"_a = 0.0f, "angle"_a = 0.5f, "size_over_life"_a = nb::none(),
             "fade_over_life"_a = nb::none(), "tint"_a = 0, "tint_over_life"_a = nb::none(), "ground"_a = "through",
-            "bounce"_a = 0.4f, "light"_a = render::Light::Material, "ground_fog"_a = true,
-            "A particle template (docs/api.md §6). Ranges: a number or (lo, hi); curves: [(t, value)] over the life "
+            "bounce"_a = 0.4f, "light"_a = render::Light::Material, "ground_fog"_a = true, "billboard"_a = "none",
+            "A particle template (docs/api.md §6). billboard 'full': each particle faces the view (a sprite: kit.sprite), "
+            "its rotation turning it in the view plane. Ranges: a number or (lo, hi); curves: [(t, value)] over the life "
             "(t 0..1). shape: point, sphere, hemisphere, cone (angle around +Y), ring (radius, outwards); ground: "
             "through, stop, bounce, die (on the world's heightmap; world-space particles only).")
         .def("update_mesh", &PyEngine::update_mesh, "id"_a, "mesh"_a)
@@ -1793,11 +1828,11 @@ NB_MODULE(alia_engine, m) {
                      nb::rv_policy::reference_internal, "This frame's camera, sky, fog and lights; kept between frames.")
         .def("draw",
              [](PyEngine& e, uint32_t mesh, const std::array<float, 12>& model, uint8_t tint, render::Light light,
-                float fade, bool ground_fog) {
-                 e.get().draw({mesh, model, tint, light, ground_fog, fade});
+                float fade, bool ground_fog, const std::string& billboard, float spin, nb::handle uv_rect) {
+                 e.get().draw({mesh, model, tint, light, ground_fog, fade, billboard_of(billboard), spin, uv_rect_of(uv_rect)});
              },
              "mesh"_a, "model"_a, "tint"_a = 0, "light"_a = render::Light::Material, "fade"_a = 0.0f,
-             "ground_fog"_a = true,
+             "ground_fog"_a = true, "billboard"_a = "none", "spin"_a = 0.0f, "uv_rect"_a = nb::none(),
              "Queue one mesh instance; model is a row-major 3x4 matrix (12 floats). tint, light (MATERIAL: the "
              "material's), fade and ground_fog (False wins over the material) override the materials.")
         .def("hud_rect",

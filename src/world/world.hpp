@@ -62,6 +62,8 @@ struct MeshRendererComponent {
     render::Light light = render::Light::Material;
     bool ground_fog = true;
     bool visible = true;
+    render::Billboard billboard = render::Billboard::None;  // turns to the camera when drawn (Full: spun by its roll)
+    std::array<float, 4> uv_rect{0, 0, 0, 0};               // a sprite's frame (render::Instance::uv_rect); 0: the material's
 };
 
 struct CameraComponent {

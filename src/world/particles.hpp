@@ -47,6 +47,7 @@ struct ParticleDef {
     float bounce = 0.4f;        // Bounce: kept fraction of the vertical speed
     render::Light light = render::Light::Material;
     bool ground_fog = true;
+    render::Billboard billboard = render::Billboard::None;  // Full: a sprite facing the view, its rotation the spin
 };
 
 struct Particle {
