@@ -1,4 +1,4 @@
-"""The camera test's album: the photos and screenshots in the cart's saves, as thumbnails, one at a time full
+"""The camera test's album: the photos (and screenshots an earlier version saved) in the cart's saves, as thumbnails, one at a time full
 screen, deleted. Images load in the background (e.load_texture_async), at most two at a time: a full-size photo
 decodes to about 32 MB before it's scaled down, and takes about a second on the handheld."""
 
@@ -143,7 +143,7 @@ class Album:
             return
         e.hud_text(8, 6, f"ALBUM  {len(self.names)} PICTURES", WHITE, 1, SHADOW)
         if not self.names:
-            e.hud_text(8, 30, "nothing yet: A takes a photo, SELECT a screenshot", DIM, 1)
+            e.hud_text(8, 30, "nothing yet: Y for photo mode, then A takes one", DIM, 1)
         page = self.pick // (COLS * ROWS)
         x0 = (w - (COLS * THUMB_W + (COLS - 1) * GAP)) / 2
         for k, name in enumerate(self.names[page * COLS * ROWS:(page + 1) * COLS * ROWS]):

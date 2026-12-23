@@ -4,19 +4,23 @@ and the camera's state, mode and frame rate. Run from apps/camera/ (docs/project
     alia cart && alia install                    as a cart on the board (the camera needs the handheld)
     alia run                                     on the PC: no camera service there yet ("unavailable")
 
+Screenshots are the system's (its screenshot key puts what is on the screen into the system album); a photo is
+the game's own: a button takes the player into photo mode, and the shutter there takes it. Photos go into the
+cart's saves as photo-N.jpg (the system's "save to album" isn't there yet) and the album here shows them.
+
 Controls:
-    A (east)       take a photo (saved in the cart's saves as photo-N.jpg)
-    Y (west)       what goes into the photo: the camera only / + the 3D scene / + the scene and the HUD (photo mode)
+    Y (west)       photo mode
+      A (east)       the shutter
+      Y (west)       what goes into the photo: the camera only / + the 3D scene / + the scene and the HUD
+      B (south)      back
     B (south)      background: cover / fit / off (with off, a viewfinder box instead)
     START          close the camera / open it again
-    SELECT         a screenshot of what the game draws (screen-N.png in the cart's saves; photos hold only the camera)
-    X (north)      the album: the photos and screenshots (src/album.py)
+    X (north)      the album: the photos (src/album.py)
     left stick     turn the cube
 """
 
 import os
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "python"))  # the cart's engine
@@ -40,8 +44,8 @@ class Game:
             nums = [int(n[len(prefix):].split(".")[0]) for n in ae.save.names()
                     if n.startswith(prefix) and n[len(prefix):].split(".")[0].isdigit()]
             return max(nums, default=0)
-        self.photos, self.screens, self.shot, self.note = last("photo-"), last("screen-"), None, ""
-        self.want_screen = False
+        self.photos, self.shot, self.note = last("photo-"), None, ""
+        self.photo_mode, self.shutter = False, False  # shutter: the photo was asked for this step (no hints drawn)
         self.album = None
         self.kind = 0
         self.rate, self.last_seq, self.last_t = 0.0, None, time.monotonic()
@@ -59,21 +63,25 @@ class Game:
         self.cube.yaw += (0.6 + i.lx * 3) * dt
         self.cube.pitch += i.ly * 3 * dt
         cam = e.lens
-        if i.pressed & ae.SOUTH:
-            self.background = (self.background + 1) % len(BACKGROUNDS)
-        if i.pressed & ae.START:
-            if cam.state == "closed":
-                cam.open()
-            else:
-                cam.close()
-        if i.pressed & ae.WEST:
-            self.kind = (self.kind + 1) % len(PHOTO_KINDS)
-            self.note = f"photos: {PHOTO_KINDS[self.kind][0]}"
-        if i.pressed & ae.SELECT:
-            self.want_screen = True
-        if i.pressed & ae.EAST and self.shot is None:
-            _, scene, hud = PHOTO_KINDS[self.kind]
-            self.shot, self.note = cam.photo(scene=scene, hud=hud), "taking a photo..."
+        self.shutter = False
+        if self.photo_mode:
+            if i.pressed & ae.SOUTH:
+                self.photo_mode = False
+            if i.pressed & ae.WEST:
+                self.kind = (self.kind + 1) % len(PHOTO_KINDS)
+            if i.pressed & ae.EAST and self.shot is None:
+                _, scene, hud = PHOTO_KINDS[self.kind]
+                self.shot, self.note, self.shutter = cam.photo(scene=scene, hud=hud), "taking a photo...", True
+        else:
+            if i.pressed & ae.WEST:
+                self.photo_mode = True
+            if i.pressed & ae.SOUTH:
+                self.background = (self.background + 1) % len(BACKGROUNDS)
+            if i.pressed & ae.START:
+                if cam.state == "closed":
+                    cam.open()
+                else:
+                    cam.close()
         if self.shot is not None and self.shot.done:
             if self.shot.jpeg:
                 name = f"photo-{self.photos + 1}.jpg"
@@ -102,6 +110,9 @@ class Game:
             return
         cam = e.lens
         w, h = e.scene_size
+        if self.photo_mode:
+            self.render_photo_mode(e, w, h)
+            return
         if BACKGROUNDS[self.background] == "off":
             e.hud_lens(w - 170, 30, 160, 120)
             e.hud_rect(w - 171, 29, 162, 1, WHITE); e.hud_rect(w - 171, 150, 162, 1, WHITE)
@@ -112,23 +123,24 @@ class Game:
         size = "%dx%d" % cam.size if cam.size else "-"
         e.hud_text(4, 3, f"CAMERA {cam.state.upper()}  MODE {mode}  IMAGE {size}  {self.rate:4.1f} FPS  "
                          f"{'ZERO COPY' if cam.zero_copy else 'COPIED'}", WHITE, 1, SHADOW)
-        e.hud_text(4, 13, cam.message or f"background {BACKGROUNDS[self.background]}   photos: {PHOTO_KINDS[self.kind][0]}", DIM, 1)
+        e.hud_text(4, 13, cam.message or f"background {BACKGROUNDS[self.background]}", DIM, 1)
         e.hud_text(4, h - 22, self.note, WHITE, 1, SHADOW)
-        e.hud_text(4, h - 11, "A: PHOTO  Y: PHOTO KIND  B: BACKGROUND  X: ALBUM  START: CAMERA  SELECT: SCREEN", DIM, 1, SHADOW)
-        if self.want_screen:  # the last frame shown (this one isn't drawn yet), into the saves
-            self.want_screen = False
-            name = f"screen-{self.screens + 1}.png"
-            path = os.path.join(tempfile.gettempdir(), name)
-            try:
-                e.screenshot(path, scene_only=True)
-                with open(path, "rb") as f:
-                    data = f.read()
-                os.remove(path)
-                ae.save.write(name, data)
-                self.screens += 1
-                self.note = f"saved {name}"
-            except (OSError, RuntimeError) as err:
-                self.note = f"screenshot failed: {err}"
+        e.hud_text(4, h - 11, "Y: PHOTO MODE  B: BACKGROUND  X: ALBUM  START: CAMERA", DIM, 1, SHADOW)
+
+    def render_photo_mode(self, e, w, h):
+        """The game's own photo HUD: corner marks (in "+ HUD" photos too), and the hints, which stay out of the
+        frame the shutter takes."""
+        cam = e.lens
+        if BACKGROUNDS[self.background] == "off":
+            e.hud_lens(20, 20, w - 40, h - 40)
+        for x, y, dx, dy in ((12, 12, 1, 1), (w - 13, 12, -1, 1), (12, h - 13, 1, -1), (w - 13, h - 13, -1, -1)):
+            e.hud_rect(min(x, x + dx * 24), y, 24, 1, WHITE)
+            e.hud_rect(x, min(y, y + dy * 24), 1, 24, WHITE)
+        if self.shutter:
+            return
+        e.hud_rect(44, h - 28, w - 88, 26, 0x00000090)  # between the corner marks
+        e.hud_text(50, h - 25, cam.message or self.note or "photo mode", WHITE, 1, SHADOW)
+        e.hud_text(50, h - 14, f"A: SHUTTER  Y: {PHOTO_KINDS[self.kind][0].upper()}  B: BACK", DIM, 1, SHADOW)
 
 
 if __name__ == "__main__":
