@@ -18,4 +18,4 @@ entry = "main.py"
 render = "640x360"
 
 [input]
-uses = ["gamepad"]
+uses = ["gamepad", "motion"]
