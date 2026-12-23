@@ -35,7 +35,9 @@ enum class Light : uint8_t {
 // update_material() changes them for meshes that already exist.
 enum class Shading : uint8_t { Flat, Smooth, Unlit };  // face normals / averaged normals / no lighting
 enum class ColorSource : uint8_t { Palette, Vertex, Texture };  // Texture: the material's texture (docs/textures.md)
-enum class AlphaMode : uint8_t { Opaque, Blend, Cutout };       // Cutout: texture alpha < 0.5 isn't drawn
+// Cutout: texture alpha < 0.5 isn't drawn. Add: added to what's behind (colour x alpha x opacity: glows, sparks), after
+// everything else, in any order (so instanced), both sides, fading and fogging towards black (nothing added).
+enum class AlphaMode : uint8_t { Opaque, Blend, Cutout, Add };
 
 struct Material {
     Shading shading = Shading::Flat;
@@ -45,7 +47,7 @@ struct Material {
     float ambient = -1, diffuse = -1;  // negative: the light's own values
     float emissive = 0;         // 0..1: blend from lit towards the unlit colour
     AlphaMode alpha_mode = AlphaMode::Opaque;
-    float opacity = 1;          // Blend only
+    float opacity = 1;          // Blend and Add
     bool double_sided = false;
     bool fog = true, ground_fog = true;
     // ColorSource::Texture: a texture bound with bind_texture() (0 or not bound: magenta, the "missing texture"
@@ -233,6 +235,7 @@ private:
     rhi::PipelineH instanced_, instanced_two_sided_;
     // The same six for textured parts (TEXTURED in the shaders: lit per vertex, textured per pixel).
     rhi::PipelineH tex_mesh_, tex_mesh_two_sided_, tex_blend_, tex_blend_two_sided_, tex_instanced_, tex_instanced_two_sided_;
+    rhi::PipelineH add_, tex_add_, add_instanced_, tex_add_instanced_;  // AlphaMode::Add: both sides, no depth write
     rhi::TextureH missing_, black_;  // a textured part whose texture isn't there / is bound but empty (the camera)
     struct BoundTexture {
         uint32_t id;

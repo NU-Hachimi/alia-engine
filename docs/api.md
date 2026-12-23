@@ -161,7 +161,7 @@ box = e.create_mesh(kit.textured_box(1, 1, 1, crate))                 # 网格�
 | `light` | `SUN`（默认）/ `CHARACTER` | 用哪盏灯 |
 | `ambient`、`diffuse` | 0..1，负数 = 用灯的默认值 | |
 | `emissive` | 0..1 | 从受光的颜色混向不受光的颜色（发光的符文、火花）；1 等于不打光 |
-| `alpha_mode`、`opacity` | `OPAQUE`（默认）/ `BLEND` | 半透明的段在所有不透明之后、按实例中心从远到近画，测深度不写深度（有填充率代价，`architecture.md` §6.2）。`CUTOUT`：纹理的 alpha 低于一半的地方不画（树叶、栅栏），不排序、照常合批 |
+| `alpha_mode`、`opacity` | `OPAQUE`（默认）/ `BLEND` | 半透明的段在所有不透明之后、按实例中心从远到近画，测深度不写深度（有填充率代价，`architecture.md` §6.2）。`CUTOUT`：纹理的 alpha 低于一半的地方不画（树叶、栅栏），不排序、照常合批。`ADD`：颜色 × alpha × `opacity` 加到后面的东西上（光晕、火花、魔法），最后画、不排序、照常合批（instanced），两面都画，测深度不写深度；`fade` 和雾让它变成"什么都不加"（朝黑色，不朝雾色）（main 上新加的） |
 | `double_sided` | bool | 不剔除背面 |
 | `fog`、`ground_fog` | bool | 是否受距离雾、贴地雾影响 |
 
@@ -258,6 +258,7 @@ e.draw(coin, model, billboard="full", spin=a, uv_rect=tex.regions["spark"])   # 
 - **`uv_rect`**：这个物体在纹理材质的纹理里用哪一块，`(u0, v0, u1, v1)`，左上角原点，和材质的 `uv_rect` 一样；`None`（默认）用材质的。
   换帧不用 `update_material`，同一个网格的物体各放各帧仍然是一次 instanced draw。只对纹理材质起作用。
 - **粒子**：`e.particles(..., billboard="full")`（§6），每个粒子按自己的旋转转。
+- **光晕**：`kit.glow_texture(e)` 是一张软边的白点（线性过滤、mipmap），配 `alpha_mode=ADD` 的材质和 `kit.sprite`；颜色用 `tint`（粒子的 `tint_over_life`）。
 
 ## 4. 动画
 
@@ -361,7 +362,8 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
 - 粒子画成普通的网格实例，同一个模板的粒子被渲染器合成一次 instanced draw（`architecture.md` §6.2）。`fade` 到 1 的不画。
 - 落地只对世界空间的粒子（`local=False`）生效，用 §5 的高度图。
 - **公告板粒子**：`billboard="full"`（或 `"upright"`）让每个粒子转向相机（§3.3），网格用 `kit.sprite`，材质的 `uv_rect` 指着图集里的一块
-  （火花、烟）；`rotation`、`spin` 是它在视平面里的转角（main 上新加的）。
+  （火花、烟）；`rotation`、`spin` 是它在视平面里的转角（main 上新加的）。发光的粒子用 `AlphaMode.ADD` 的材质 + `kit.glow_texture`：
+  重叠的地方越加越亮，不用排序，几百个还是一次 draw；每个粒子两个三角形（球形网格粒子是几十个）。沙盒的 BILLBOARD + ADD 喷泉就是这样。
 
 - **确定性**：每个发射器有自己的随机种子，模拟在固定步长里做，所以无窗口截图和测试可以复现。
 - **预算**：板上实测见 `architecture.md` §6.2（1000–2000 个网格粒子约 1–2 ms）。
@@ -479,6 +481,7 @@ kit.textured_box(sx, sy, sz, material, centre=(0, 0, 0))     # 每个面贴整�
 kit.sprite(width=1, height=1, material=None, pivot=(0.5, 0))  # 精灵：朝 +Z 的方片，给公告板用（§3.3）；pivot 从左下角算，默认底边中点
 kit.frames(tex.regions, "coin")           # 图集里 coin0、coin1 … 按数字排的 uv rect 列表（main 上新加的）
 book = kit.Flipbook(frames, fps=10, loop=True, offset=0)     # 帧动画：book.update(dt)、book.rect、book.frame、book.done、book.apply(node)
+kit.glow_texture(e, size=32, softness=1.0)  # 软边的白点纹理：光晕、火花（ADD 材质 + kit.sprite，§3.3）（main 上新加的）
 height = kit.hills(seed=1, amplitude=2.0, scale=0.06, octaves=3)   # 函数 (x, z) -> y：起伏的山坡，同一个 seed 一样
 t = kit.Terrain(e, size=64, cell=4, height=height, colours=(21, 20), centre=(0, 0))  # 画地面 + set_ground
 kit.environment(e, "dusk")                                # day / dusk / night / overcast：天空、雾、太阳、角色光

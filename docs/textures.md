@@ -135,13 +135,18 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
   - **每个实例的 `uv_rect`**：`Node.uv_rect`、`draw(uv_rect=)`，`None` 用材质的。instanced 的纹理管线多一个实例属性（第 8 个，
     `kMaxAttribs` 从 8 变成 10），所以一排各放各帧的硬币还是一次 draw；只对纹理材质起作用。
   - **粒子**：`e.particles(..., billboard="full")`，网格用 `kit.sprite`、材质的 `uv_rect` 指着图集里的一块（`tex.regions["spark"]`）。
-    加法混合和默认的软边圆还没做：要的时候是材质的一个混合方式，不是粒子的事。
+  - **加法混合和软边圆**（同一天补上，用户问"是混合属性还是素材"）：两件事，一起用。加法是材质的混合方式 `AlphaMode.ADD`
+    （`formats.md` 的 alpha mode 3）：颜色 × alpha × `opacity` 加到后面，`glBlendFunc(SRC_ALPHA, ONE)`，测深度不写深度，两面都画；
+    和顺序无关，所以不用像 `BLEND` 那样逐个排序，同一个模板的几百个粒子还是一次 instanced draw，放在半透明之后画。`fade` 和雾朝黑色走
+    （什么都不加），不朝雾色（加雾色会让远处的光晕变成一团亮雾）。软边圆是素材：`kit.glow_texture(e)` 在代码里生成一张白点
+    （中心不透明、边上透明，线性过滤、mipmap），颜色来自 tint。软边的图用 `BLEND` 要排序、用 `CUTOUT` 就没了软边，所以光晕要配 `ADD`；
+    像素画的精灵（硬币）用 `CUTOUT`，两样都不要。沙盒：PARTICLES 旁边的 BILLBOARD + ADD 喷泉（球形网格粒子 48 个三角形，这里 2 个）。
   - 沙盒的 SPRITES 一排：`pipeline/coin.py` 画 16×16 的硬币转一圈（12 帧）和火花，`alia assets` 拼成 `assets/sprites.apak`。
     测试：`tests/test_billboards.py`（各个 yaw 下的方向、往下看时两种的区别、spin、缩放、单个和 instanced 的 `uv_rect`、粒子）。
 
 ## 6. 也会用到纹理的
 
-- **公告板粒子**（§5 T3d，`api.md` §6）：`billboard="full"` 的粒子 + 图集里的一块；加法混合以后做。
+- **公告板粒子**（§5 T3d，`api.md` §6）：`billboard="full"` 的粒子 + 图集里的一块，或 `ADD` 材质 + `kit.glow_texture`。
 - **字体**：中文字体是一张字形图集（E7）。
 - **StellarAlia 导出**（E6）：底色贴图 → 纹理材质。
 
@@ -153,7 +158,7 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 | T2 ✅ | 网格 UV、`TEXTURE` 材质、`CUTOUT`、平铺、相机画面贴在物体上 | 3D 游戏的贴图、树叶、电视屏幕 |
 | T3a ✅ | 资源包里的纹理（`load_assets`）、材质按名字引用纹理、`e.material(id)`、mipmap | 手绘资产 |
 | T3b ✅ | 图集（`add_atlas`、`atlas = {...}`、材质写 `图集/区域`、`tex.regions`） | UI、精灵、E7 的 2D |
-| T3d ✅ | 公告板（`upright` / `full`）、每个实例的 `uv_rect`、`kit.sprite` / `frames` / `Flipbook`、公告板粒子（2026-12-22 提前） | HD-2D 精灵、火花、烟 |
+| T3d ✅ | 公告板（`upright` / `full`）、每个实例的 `uv_rect`、`kit.sprite` / `frames` / `Flipbook`、公告板粒子、`AlphaMode.ADD`、`kit.glow_texture`（2026-12-22 提前） | HD-2D 精灵、火花、烟、光晕 |
 | T3c | ETC2 压缩 | 纹理多的正式游戏 |
 
 每一步都在 main 上，只加不改；发布时（和其他库一起）写进 api.md。

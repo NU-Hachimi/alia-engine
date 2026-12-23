@@ -155,7 +155,7 @@ bool Pack::read_material(const Entry& e, MaterialData* out, std::string* error) 
     r.u16();
     m.opacity = r.f32();
     if (!r.ok) return fail(error, e.name + ": truncated material");
-    if (m.shading > 2 || m.color > 2 || m.light > 1 || m.alpha_mode > 2)
+    if (m.shading > 2 || m.color > 2 || m.light > 1 || m.alpha_mode > 3)
         return fail(error, e.name + ": unknown shading, colour, light or alpha mode");
     m.double_sided = flags & 1;
     m.fog = flags & 2;

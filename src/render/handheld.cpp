@@ -35,7 +35,7 @@ layout(std140) uniform Params {
     vec4 u_forward;    // xyz: view direction; w: tint palette index, -1 for none
     vec4 u_light;      // xyz: direction the light travels; w: ambient
     vec4 u_material;   // x: diffuse; y: fade; z: 1 = ground fog applies; w: emissive
-    vec4 u_fog;        // x: near; y: full; z: steps (0: off)
+    vec4 u_fog;        // x: near; y: full; z: steps (0: off); w: 1 cutout, 2 additive (fades and fogs to black)
     vec4 u_fog_color;
     vec4 u_ground;     // x: amount; y: top; z: ramp; w: opacity
     vec4 u_uv;         // textured: xy + uv * zw (the material's uv_rect)
@@ -114,7 +114,7 @@ void main() {
     v_shade = shade;
     v_k = k;
 #else
-    c = mix(c, u_fog_color.rgb, k);
+    c = mix(c, u_fog.w > 1.5 ? vec3(0.0) : u_fog_color.rgb, k);
     vec3 lit = min(c * shade, vec3(1.0));
     v_color = mix(lit, c, u_material.w);  // emissive: towards the unlit colour
 #endif
@@ -143,7 +143,7 @@ void main() {
     if (u_fog.z > 0.0) {
         float t = clamp((v_depth - u_fog.x) / max(u_fog.y - u_fog.x, 1e-3), 0.0, 1.0);
         t = floor(t * u_fog.z + 0.5) / u_fog.z;  // banded, not smooth
-        c = mix(c, u_fog_color.rgb, t);
+        c = mix(c, u_fog.w > 1.5 ? vec3(0.0) : u_fog_color.rgb, t);
     }
     o_color = vec4(c, u_ground.w);
 }
@@ -151,7 +151,7 @@ void main() {
 
 // Textured parts: the texture (slot 1; uv's v from the top, RHI textures have their first row at v = 1) times
 // the vertex stage's colour, then the same fade, lighting, emissive and fog as the untextured path.
-// u_fog.w = 1: cutout (alpha below a half isn't drawn).
+// u_fog.w = 1: cutout (alpha below a half isn't drawn); 2: additive.
 const char* kTexMeshFs = "#version 300 es\nprecision highp float;\n" MESH_PARAMS R"(
 uniform sampler2D u_tex1;
 in vec3 v_color;
@@ -162,13 +162,14 @@ in float v_k;
 out vec4 o_color;
 void main() {
     vec4 t = texture(u_tex1, vec2(v_uv.x, 1.0 - v_uv.y));
-    if (u_fog.w > 0.5 && t.a < 0.5) discard;
-    vec3 c = mix(t.rgb * v_color, u_fog_color.rgb, v_k);
+    if (u_fog.w > 0.5 && u_fog.w < 1.5 && t.a < 0.5) discard;
+    vec3 fog_color = u_fog.w > 1.5 ? vec3(0.0) : u_fog_color.rgb;  // additive: towards nothing added
+    vec3 c = mix(t.rgb * v_color, fog_color, v_k);
     c = mix(min(c * v_shade, vec3(1.0)), c, u_material.w);
     if (u_fog.z > 0.0) {
         float f = clamp((v_depth - u_fog.x) / max(u_fog.y - u_fog.x, 1e-3), 0.0, 1.0);
         f = floor(f * u_fog.z + 0.5) / u_fog.z;
-        c = mix(c, u_fog_color.rgb, f);
+        c = mix(c, fog_color, f);
     }
     o_color = vec4(c, u_ground.w * t.a);
 }
@@ -376,6 +377,17 @@ bool HandheldPipeline::init(rhi::Device& dev, int width, int height, std::string
     tex_inst.cull_back = false;
     tex_inst.name = "tex-instanced-two-sided";
     if (tex_instanced_) tex_instanced_two_sided_ = dev.create_pipeline(tex_inst, error);
+    // Additive parts: after everything else, in any order (instanced too), both sides, testing depth but not writing it.
+    auto additive = [](rhi::PipelineDesc d, const char* name) {
+        d.alpha_blend = d.additive = true;
+        d.depth_write = d.cull_back = false;
+        d.name = name;
+        return d;
+    };
+    if (tex_instanced_two_sided_) add_ = dev.create_pipeline(additive(mesh, "mesh-add"), error);
+    if (add_) tex_add_ = dev.create_pipeline(additive(tex, "tex-add"), error);
+    if (tex_add_) add_instanced_ = dev.create_pipeline(additive(inst, "mesh-instanced-add"), error);
+    if (add_instanced_) tex_add_instanced_ = dev.create_pipeline(additive(tex_inst, "tex-instanced-add"), error);
     const uint8_t magenta[4] = {255, 0, 255, 255}, black[4] = {0, 0, 0, 255};
     missing_ = dev.create_texture({1, 1, rhi::Format::RGBA8, rhi::Filter::Nearest, magenta});
     black_ = dev.create_texture({1, 1, rhi::Format::RGBA8, rhi::Filter::Nearest, black});
@@ -384,7 +396,7 @@ bool HandheldPipeline::init(rhi::Device& dev, int width, int height, std::string
     sky.vertex_source = FULLSCREEN_VS;
     sky.fragment_source = kSkyFs;
     sky.name = "sky";
-    if (tex_instanced_two_sided_) sky_ = dev.create_pipeline(sky, error);
+    if (tex_add_instanced_) sky_ = dev.create_pipeline(sky, error);
 
     rhi::PipelineDesc overlay;
     overlay.vertex_source = FULLSCREEN_VS;
@@ -423,7 +435,8 @@ void HandheldPipeline::shutdown(rhi::Device& dev) {
     if (instance_vb_) dev.destroy(instance_vb_);
     for (rhi::PipelineH p : {sky_, mesh_, mesh_two_sided_, blend_, blend_two_sided_, overlay_, hud_, instanced_,
                              instanced_two_sided_, lens_bg_, hud_image_, tex_mesh_, tex_mesh_two_sided_, tex_blend_,
-                             tex_blend_two_sided_, tex_instanced_, tex_instanced_two_sided_})
+                             tex_blend_two_sided_, tex_instanced_, tex_instanced_two_sided_, add_, tex_add_,
+                             add_instanced_, tex_add_instanced_})
         if (p) dev.destroy(p);
     lens_ = {};
     if (target_) dev.destroy(target_);
@@ -750,9 +763,10 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
 
     rhi::PipelineH bound;
     dev.set_texture(0, palette_);
-    // A textured part's texture on slot 1 (magenta while it isn't there, black while bound to nothing); u_fog.w: cutout.
+    // A textured part's texture on slot 1 (magenta while it isn't there, black while bound to nothing); u_fog.w: cutout
+    // or additive.
     auto bind_material_texture = [&](const Material& mat) {
-        p.fog[3] = mat.alpha_mode == AlphaMode::Cutout ? 1.0f : 0.0f;
+        p.fog[3] = mat.alpha_mode == AlphaMode::Cutout ? 1.0f : mat.alpha_mode == AlphaMode::Add ? 2.0f : 0.0f;
         const auto& r = mat.uv_rect;
         p.uv[0] = r[0], p.uv[1] = r[1], p.uv[2] = r[2] - r[0], p.uv[3] = r[3] - r[1];
         if (mat.color != ColorSource::Texture) return;
@@ -768,8 +782,10 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         const Material& mat = materials_[part.material];
         const bool two_sided = m.double_sided || mat.double_sided;
         const bool textured = mat.color == ColorSource::Texture;
-        rhi::PipelineH want = textured ? (blend ? (two_sided ? tex_blend_two_sided_ : tex_blend_) : (two_sided ? tex_mesh_two_sided_ : tex_mesh_))
-                                       : (blend ? (two_sided ? blend_two_sided_ : blend_) : (two_sided ? mesh_two_sided_ : mesh_));
+        const bool add = mat.alpha_mode == AlphaMode::Add;
+        rhi::PipelineH want = add ? (textured ? tex_add_ : add_)
+                              : textured ? (blend ? (two_sided ? tex_blend_two_sided_ : tex_blend_) : (two_sided ? tex_mesh_two_sided_ : tex_mesh_))
+                                         : (blend ? (two_sided ? blend_two_sided_ : blend_) : (two_sided ? mesh_two_sided_ : mesh_));
         if (want != bound) {
             dev.set_pipeline(want);
             bound = want;
@@ -790,7 +806,7 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         p.material[2] = in.ground_fog && mat.ground_fog ? 1.0f : 0.0f;
         p.material[3] = mat.emissive;
         p.fog[2] = mat.fog ? float(std::max(f.fog_steps, 0)) : 0.0f;
-        p.ground[3] = blend ? mat.opacity : 1.0f;
+        p.ground[3] = blend || add ? mat.opacity : 1.0f;
         dev.set_uniforms(&p, sizeof p);
         dev.set_vertex_buffer(m.vb);
         dev.draw(part.vertex_count, part.first_vertex);
@@ -804,7 +820,7 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         float depth;
     };
     std::vector<Translucent> translucent;
-    // Opaque instances, grouped by what stays the same across one draw: mesh, light, ground fog.
+    // Opaque and additive instances, grouped by what stays the same across one draw: mesh, light, ground fog.
     struct Group {
         uint32_t mesh;
         Light light;
@@ -829,14 +845,14 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
             stats_.culled++;
             continue;
         }
-        bool opaque = false;
+        bool grouped = false;  // an opaque or additive part: drawn by group
         for (const Part& part : m.parts) {
             if (materials_[part.material].alpha_mode == AlphaMode::Blend)
                 translucent.push_back({&m, &part, &in, glm::dot(c - eye, fwd)});
             else
-                opaque = true;
+                grouped = true;
         }
-        if (!opaque) continue;
+        if (!grouped) continue;
         const uint64_t key = uint64_t(in.mesh) << 8 | uint64_t(in.light) << 1 | uint64_t(in.ground_fog);
         auto [it, fresh] = group_of.try_emplace(key, groups.size());
         if (fresh) groups.push_back({in.mesh, in.light, in.ground_fog, {}});
@@ -866,48 +882,58 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         }
         dev.update_buffer(instance_vb_, data.data(), bytes);
     }
-    size_t first = 0;
-    for (const Group& g : groups) {
-        const Mesh& m = meshes_[g.mesh - 1];
-        if (g.members.size() == 1) {
-            for (const Part& part : m.parts)
-                if (materials_[part.material].alpha_mode != AlphaMode::Blend) draw_part(m, part, *g.members[0], false);
-            continue;
-        }
-        for (const Part& part : m.parts) {
-            const Material& mat = materials_[part.material];
-            if (mat.alpha_mode == AlphaMode::Blend) continue;
-            const bool two_sided = m.double_sided || mat.double_sided;
-            rhi::PipelineH want = mat.color == ColorSource::Texture ? (two_sided ? tex_instanced_two_sided_ : tex_instanced_)
-                                                                    : (two_sided ? instanced_two_sided_ : instanced_);
-            if (want != bound) {
-                dev.set_pipeline(want);
-                bound = want;
+    // The groups' parts of one kind: opaque (additive false) or additive, each part one draw (instanced for more than one).
+    auto draw_groups = [&](bool additive) {
+        size_t first = 0;
+        for (const Group& g : groups) {
+            const Mesh& m = meshes_[g.mesh - 1];
+            auto wanted = [&](const Material& mat) {
+                return mat.alpha_mode != AlphaMode::Blend && (mat.alpha_mode == AlphaMode::Add) == additive;
+            };
+            if (g.members.size() == 1) {
+                for (const Part& part : m.parts)
+                    if (wanted(materials_[part.material])) draw_part(m, part, *g.members[0], false);
+                continue;
             }
-            bind_material_texture(mat);
-            const Light light = g.light == Light::Material ? mat.light : g.light;
-            const bool unlit = light == Light::Unlit || mat.shading == Shading::Unlit;
-            const DirLight& l = light == Light::Character ? f.character : f.sun;
-            std::memcpy(p.light, l.travel.data(), 3 * sizeof(float));
-            p.light[3] = unlit ? 1.0f : (mat.ambient >= 0 ? mat.ambient : l.ambient);
-            p.material[0] = unlit ? 0.0f : (mat.diffuse >= 0 ? mat.diffuse : l.diffuse);
-            p.material[2] = g.ground_fog && mat.ground_fog ? 1.0f : 0.0f;
-            p.material[3] = mat.emissive;
-            p.fog[2] = mat.fog ? float(std::max(f.fog_steps, 0)) : 0.0f;
-            p.ground[3] = 1.0f;
-            dev.set_uniforms(&p, sizeof p);
-            dev.set_vertex_buffer(m.vb);
-            dev.set_instance_buffer(instance_vb_, first * sizeof(InstanceData));
-            dev.draw_instanced(part.vertex_count, uint32_t(g.members.size()), part.first_vertex);
-            stats_.triangles += part.vertex_count / 3 * uint32_t(g.members.size());
-            stats_.draws++;
+            for (const Part& part : m.parts) {
+                const Material& mat = materials_[part.material];
+                if (!wanted(mat)) continue;
+                const bool two_sided = m.double_sided || mat.double_sided;
+                const bool textured = mat.color == ColorSource::Texture;
+                rhi::PipelineH want = additive ? (textured ? tex_add_instanced_ : add_instanced_)
+                                      : textured ? (two_sided ? tex_instanced_two_sided_ : tex_instanced_)
+                                                 : (two_sided ? instanced_two_sided_ : instanced_);
+                if (want != bound) {
+                    dev.set_pipeline(want);
+                    bound = want;
+                }
+                bind_material_texture(mat);
+                const Light light = g.light == Light::Material ? mat.light : g.light;
+                const bool unlit = light == Light::Unlit || mat.shading == Shading::Unlit;
+                const DirLight& l = light == Light::Character ? f.character : f.sun;
+                std::memcpy(p.light, l.travel.data(), 3 * sizeof(float));
+                p.light[3] = unlit ? 1.0f : (mat.ambient >= 0 ? mat.ambient : l.ambient);
+                p.material[0] = unlit ? 0.0f : (mat.diffuse >= 0 ? mat.diffuse : l.diffuse);
+                p.material[2] = g.ground_fog && mat.ground_fog ? 1.0f : 0.0f;
+                p.material[3] = mat.emissive;
+                p.fog[2] = mat.fog ? float(std::max(f.fog_steps, 0)) : 0.0f;
+                p.ground[3] = additive ? mat.opacity : 1.0f;
+                dev.set_uniforms(&p, sizeof p);
+                dev.set_vertex_buffer(m.vb);
+                dev.set_instance_buffer(instance_vb_, first * sizeof(InstanceData));
+                dev.draw_instanced(part.vertex_count, uint32_t(g.members.size()), part.first_vertex);
+                stats_.triangles += part.vertex_count / 3 * uint32_t(g.members.size());
+                stats_.draws++;
+            }
+            first += g.members.size();
         }
-        first += g.members.size();
-    }
+    };
+    draw_groups(false);
     // Back to front, by the instance's centre (a part of a mesh does not get its own depth).
     std::stable_sort(translucent.begin(), translucent.end(),
                      [](const Translucent& a, const Translucent& b) { return a.depth > b.depth; });
     for (const Translucent& t : translucent) draw_part(*t.mesh, *t.part, *t.instance, true);
+    draw_groups(true);  // additive last: it only adds light, so what's behind it is all there
 
     if (f.overlay & 0xFF) {
         float c[4];

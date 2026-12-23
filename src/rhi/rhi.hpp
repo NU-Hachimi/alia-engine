@@ -89,6 +89,7 @@ struct PipelineDesc {
     bool depth_test = false;
     bool depth_write = false;
     bool alpha_blend = false;
+    bool additive = false;  // with alpha_blend: src * alpha + dst (glows; order doesn't matter)
     bool cull_back = false;
     const char* name = "";
 };

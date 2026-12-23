@@ -489,7 +489,8 @@ NB_MODULE(alia_engine, m) {
     nb::enum_<render::AlphaMode>(m, "AlphaMode")
         .value("OPAQUE", render::AlphaMode::Opaque)
         .value("BLEND", render::AlphaMode::Blend)
-        .value("CUTOUT", render::AlphaMode::Cutout);
+        .value("CUTOUT", render::AlphaMode::Cutout)
+        .value("ADD", render::AlphaMode::Add);
 
     nb::class_<render::Material>(m, "Material",
                                  "The handheld shading model (docs/api.md §2). shading, color and palette_index are "

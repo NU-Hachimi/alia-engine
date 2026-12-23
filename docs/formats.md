@@ -51,7 +51,7 @@ unchanged. Normals are not stored: the engine derives them from the part's shadi
 u8 shading (0 flat, 1 smooth, 2 unlit)  u8 colour (0 palette, 1 vertex, 2 texture)  u8 palette index (0..31)  u8 light (0 sun, 1 character)
 f32 ambient  f32 diffuse        negative: the light's own values
 f32 emissive                    0..1
-u8 alpha mode (0 opaque, 1 blend, 2 cutout)  u8 flags (bit 0 double-sided, bit 1 fog, bit 2 ground fog)  u16 0
+u8 alpha mode (0 opaque, 1 blend, 2 cutout, 3 add)  u8 flags (bit 0 double-sided, bit 1 fog, bit 2 ground fog)  u16 0
 f32 opacity                     0..1, blend only
 str texture                     u16 length + UTF-8: a texture entry of the same pack ("" none)
 f32 uv_rect[4]                  u0, v0, u1, v1: the part of the texture the mesh's uv 0..1 cover

@@ -36,7 +36,7 @@ _REGION = struct.Struct("<4H")       # x, y, w, h in pixels of the stored image
 SHADING = {"flat": 0, "smooth": 1, "unlit": 2}
 COLOR = {"palette": 0, "vertex": 1, "texture": 2}
 LIGHT = {"sun": 0, "character": 1}
-ALPHA = {"opaque": 0, "blend": 1, "cutout": 2}
+ALPHA = {"opaque": 0, "blend": 1, "cutout": 2, "add": 3}
 
 
 class PackError(ValueError):

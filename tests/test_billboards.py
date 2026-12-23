@@ -1,7 +1,8 @@
 """Billboards and sprites (docs/textures.md T3d, HD-2D): upright and full billboards turn a +Z-facing sprite to the
 camera (the picture the right way round, from any yaw); upright stays vertical when the camera looks down, full
 lies in the view's plane and spins; a per-instance uv_rect (draw, Node.uv_rect) picks an atlas frame, in single
-and instanced draws; particles as billboards; alia_kit's sprite, frames and Flipbook."""
+and instanced draws; particles as billboards; alia_kit's sprite, frames and Flipbook. Then AlphaMode.ADD (glows):
+added to what's behind in any order, depth-tested, instanced, fading to nothing, in packs; kit.glow_texture."""
 
 import math
 import os
@@ -12,7 +13,9 @@ import alia_engine as ae
 import alia_kit as kit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 from png_pixels import near, pixels  # noqa: E402
+from alia_pack import PackWriter  # noqa: E402
 
 failures = 0
 
@@ -185,6 +188,49 @@ with tempfile.TemporaryDirectory() as tmp:
         check((px(320, 180) != BLACK) == want, f"{what} ({px(320, 180)})")
         em.destroy()
         shot(steps=90)  # let it go: the next one starts with an empty view
+    # ---- AlphaMode.ADD: colour x alpha x opacity added to what's behind ----
+    M, T = ae.Material, ae.ColorSource.TEXTURE
+    look((0.0, 0.0, 0.0), 0.0)
+    solid = lambda rgba: e.create_texture(1, 1, bytes(rgba))  # noqa: E731
+    back = e.create_mesh(kit.quad(6, 6, e.create_material(M(shading=ae.Shading.UNLIT, color=T, texture=solid((0, 0, 200, 255))))))
+    red = e.create_mesh(kit.sprite(2, 2, e.create_material(M(shading=ae.Shading.UNLIT, color=T, texture=solid((200, 0, 0, 255)),
+                                                              alpha_mode=ae.AlphaMode.ADD, opacity=0.5)), pivot=(0.5, 0.5)))
+    green = e.create_mesh(kit.sprite(2, 2, e.create_material(M(shading=ae.Shading.UNLIT, color=T, texture=solid((0, 200, 0, 128)),
+                                                                alpha_mode=ae.AlphaMode.ADD)), pivot=(0.5, 0.5)))
+    px = shot((back, at(0, 0, 4), {}), (red, at(0, 0, 2), {"billboard": "full"}))
+    check(near(px(320, 180), (100, 0, 200)), f"ADD: colour x opacity added to what's behind ({px(320, 180)})")
+    a = shot((back, at(0, 0, 4), {}), (red, at(0, 0, 2), {"billboard": "full"}), (green, at(0, 0, 3), {"billboard": "full"}))(320, 180)
+    b = shot((back, at(0, 0, 4), {}), (green, at(0, 0, 3), {"billboard": "full"}), (red, at(0, 0, 2), {"billboard": "full"}))(320, 180)
+    check(a == b and near(a, (100, 100, 200)), f"ADD: any order, the texture's alpha counts ({a} {b})")
+    px = shot((back, at(0, 0, 4), {}), (red, at(0, 0, 5), {"billboard": "full"}))
+    check(near(px(320, 180), (0, 0, 200)), f"ADD: behind something opaque, not drawn ({px(320, 180)})")
+    e.frame.fog_color = 0xFFFFFF
+    px = shot((back, at(0, 0, 4), {}), (red, at(0, 0, 2), {"billboard": "full", "fade": 1.0}))
+    e.frame.fog_color = 0x000000
+    check(near(px(320, 180), (0, 0, 200)), f"ADD: fade 1 adds nothing (towards black, not the fog colour) ({px(320, 180)})")
+    px = shot((back, at(0, 0, 4), {}), (red, at(0, 0, 2), {}))  # its back to the camera: ADD draws both sides
+    check(near(px(320, 180), (100, 0, 200)), f"ADD: both sides ({px(320, 180)})")
+    two = ((red, at(0.6, 0, 3, 0.4), {"billboard": "full"}), (red, at(-0.6, 0, 3, 0.4), {"billboard": "full"}))
+    px = shot((back, at(0, 0, 4), {}), *two)
+    d2 = e.stats["draws"]
+    shot((back, at(0, 0, 4), {}), two[0])
+    check(near(px(250, 180), (100, 0, 200)) and near(px(390, 180), (100, 0, 200)) and e.stats["draws"] == d2,
+          f"ADD: instanced, one draw for both ({px(250, 180)} {px(390, 180)}, {d2} draws)")
+
+    # kit.glow_texture: bright in the middle, nothing at the edge
+    dot = e.create_mesh(kit.sprite(2, 2, e.create_material(M(shading=ae.Shading.UNLIT, color=T, texture=kit.glow_texture(e),
+                                                              alpha_mode=ae.AlphaMode.ADD)), pivot=(0.5, 0.5)))
+    px = shot((dot, at(0, 0, 2), {"billboard": "full"}))
+    mid, edge, corner = px(320, 180), px(320 + 150, 180), px(320 + 160, 180 - 160)
+    check(mid[0] > 200 and mid[0] > edge[0] and corner == BLACK, f"kit.glow_texture: a soft dot ({mid} {edge} {corner})")
+
+    # in packs: alpha_mode "add"
+    pw = PackWriter()
+    pw.add_material("glow", shading="unlit", palette_index=9, alpha_mode="add", opacity=0.5)
+    pw.add_mesh("dot", [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], [0, 1, 2, 0, 2, 3], tri_palette=[1, 1],
+                submeshes=[(0, 2, "glow")])
+    assets = e.load_assets(pw.bytes())
+    check(e.material(assets.materials["glow"]).alpha_mode == ae.AlphaMode.ADD, "a pack's material: alpha_mode 'add'")
     e.close()
 
 if failures:

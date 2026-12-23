@@ -14,7 +14,7 @@ import math
 from array import array
 
 __all__ = ["FollowCamera", "FlyCamera", "FirstPersonCamera", "stick_to_world", "Tilt", "GyroAim", "GroundMover",
-           "sprite", "frames", "Flipbook", "Smoothed", "Gaze",
+           "sprite", "frames", "Flipbook", "glow_texture", "Smoothed", "Gaze",
            "world_to_screen", "text_width", "say", "centred", "Pool",
            "box", "sphere", "cylinder", "plane", "hills", "Terrain", "environment", "ENVIRONMENTS",
            "wrap_angle", "angle_between", "turn_towards", "aim", "yaw_to", "forward", "right",
@@ -672,6 +672,22 @@ def frames(regions, prefix):
         if name.startswith(prefix) and rest.isdigit():
             found.append((int(rest), rect))
     return [rect for _, rect in sorted(found)]
+
+
+def glow_texture(e, size=32, softness=1.0):
+    """A soft-edged white dot as a texture (size x size, linear, mipmapped): for glows and sparks, with an ADD material
+    (AlphaMode.ADD: added to what's behind, any order) on a kit.sprite, as a particle billboard='full'. Its colour
+    comes from the tint (particles' tint, tint_over_life). softness: 1 fades from the centre to the edge, towards
+    0 a harder disc. Make it once and share it."""
+    softness = clamp(softness, 0.01, 1.0)
+    out = bytearray(size * size * 4)
+    for y in range(size):
+        for x in range(size):
+            d = math.hypot((x + 0.5) / size * 2 - 1, (y + 0.5) / size * 2 - 1)  # 0 centre, 1 the edge
+            a = 1.0 - smoothstep(1.0 - softness, 1.0, d)
+            i = 4 * (y * size + x)
+            out[i:i + 4] = bytes((255, 255, 255, int(255 * a * a + 0.5)))
+    return e.create_texture(size, size, bytes(out), filter="linear", mipmaps=True)
 
 
 class Flipbook:
