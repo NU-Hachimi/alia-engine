@@ -17,6 +17,7 @@ Controls (the gamepad; on the PC the keyboard in the platform's layout, docs/api
     left stick     move            right stick    look
     L1, R1         down, up        L3             back to the start (and the tilt tray level)
     R3             gyro aiming on / off (turn the machine to look; the motion sensors, docs/api.md §7)
+    L2             rumble: a hit (kit.rumble_hit)        R2       rumble: a heartbeat on / off (a looped pattern)
     X (north)      distance fog    Y (west)       ground fog
     A (east)       sun turns       B (south)      help on / off
     START          next palette    SELECT         red overlay (damage flash)
@@ -274,6 +275,7 @@ class Sandbox:
         self.textures(e, w)
         self.motion(e, w)
         self.sprites(e, w)
+        self.heartbeat, self.beating, self.hit_until = False, False, 0.0  # rumble (docs/api.md §7): L2, R2
 
         cam = w.camera
         cam.position, cam.yaw, cam.pitch, cam.fov_x, cam.far = START[0], START[1], START[2], math.radians(75), 90.0
@@ -361,6 +363,22 @@ class Sandbox:
             self.coins.append((node, kit.Flipbook(spin, fps=12, offset=k), x))
         self.labels.append(((0.0, 1.9, -8.0), "SPRITES: ATLAS  BILLBOARD  FLIPBOOK"))
 
+    def update_rumble(self, e):
+        """The motors (e.rumble_pattern with alia_kit's presets): L2 a hit, R2 a heartbeat that goes on until R2 again.
+        A hit replaces the heartbeat for its quarter of a second, then the heartbeat comes back."""
+        pressed = e.input.pressed
+        if pressed & ae.L2:
+            hit = kit.rumble_hit()
+            e.rumble_pattern(hit)
+            self.beating, self.hit_until = False, self.t + sum(ms for _, _, ms in hit) / 1000
+        if pressed & ae.R2:
+            self.heartbeat, self.beating = not self.heartbeat, False
+            if not self.heartbeat and self.t >= self.hit_until:
+                e.rumble(0, 0, 0)
+        if self.heartbeat and not self.beating and self.t >= self.hit_until:
+            e.rumble_pattern(kit.rumble_heartbeat(bpm=72), loop=True)
+            self.beating = True
+
     def update_sprites(self, dt):
         for k, (node, book, x) in enumerate(self.coins):
             book.update(dt)
@@ -446,6 +464,7 @@ class Sandbox:
         self.fly.update((dead(i.lx), dead(i.ly)), (dead(i.rx), dead(i.ry)), up, dt, floor=0.3)  # alia_kit
         self.update_motion(e, dt)
         self.update_sprites(dt)
+        self.update_rumble(e)
         # Exhibits turn, the fading cube breathes, the hierarchy spins: all world nodes, interpolated.
         for node, speed in self.spinning:
             node.yaw = self.t * speed
@@ -541,11 +560,16 @@ class Sandbox:
         lines = [f"X FOG {on(self.fog)}   Y GROUND FOG {on(self.ground_fog)}   A SUN TURNS {on(self.sun_turns)}",
                  f"START PALETTE {PALETTES[self.palette][0]}   SELECT FLASH {on(self.flash)}   B HELP   L3 RESET",
                  "L STICK MOVE   R STICK LOOK   L1 / R1 DOWN / UP",
-                 self.motion_line(e)]
+                 self.motion_line(e), self.rumble_line(e)]
         e.hud_rect(0, h - 12 * len(lines) - 6, w, 12 * len(lines) + 6, 0x00000080)
         for k, line in enumerate(lines):
             e.hud_text(4, h - 12 * (len(lines) - k) - 1, line, DIM, 1)
 
+
+    def rumble_line(self, e):
+        low, high = e.rumbling
+        motors = f"MOTORS {low:.2f} {high:.2f}" if e.can_rumble else "NO MOTORS"
+        return f"L2 RUMBLE HIT   R2 HEARTBEAT {'ON ' if self.heartbeat else 'OFF'}   {motors}"
 
     def motion_line(self, e):
         if not e.motion.available:
