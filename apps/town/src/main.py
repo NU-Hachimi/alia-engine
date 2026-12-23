@@ -592,8 +592,9 @@ class Town:
         cut = dict(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=tex, alpha_mode=ae.AlphaMode.CUTOUT)
         self.billboard_cards = [e.create_mesh(kit.sprite(0.9, 0.9, e.create_material(M(**cut, uv_rect=r)))) for r in cards]
         glow = e.create_material(M(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=kit.glow_texture(e),
-                                   alpha_mode=ae.AlphaMode.ADD, palette_index=P.GLOW_YELLOW, opacity=0.8))
-        self.glow = e.create_mesh(kit.sprite(1.4, 1.4, glow, pivot=(0.5, 0.5)))
+                                   alpha_mode=ae.AlphaMode.ADD, opacity=0.7))
+        # in front of the lantern (its half-diagonal with the cap ~0.35 m), not through it
+        self.glow = e.create_mesh(kit.sprite(1.4, 1.4, glow, pivot=(0.5, 0.5), forward=0.45))
         smoke_mat = e.create_material(M(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=kit.glow_texture(e),
                                         alpha_mode=ae.AlphaMode.BLEND, palette_index=P.LIGHT_GREY, opacity=0.5))
         self.smoke = e.particles(e.create_mesh(kit.sprite(1.0, 1.0, smoke_mat, pivot=(0.5, 0.5))), lifetime=(2.5, 3.5),
@@ -683,7 +684,9 @@ class Town:
                 if (i + j) % 2 == 0:
                     lamp_node = w.spawn(k["lamp"], position=(c + 2.2, 0.0, off + j * PITCH - STREET / 2 + 2.2),
                                         yaw=rng.uniform(0, 6.3))
-                    w.spawn(self.glow, parent=lamp_node, position=(0.7, 3.2, 0.0), billboard="full")
+                    # the glow's colour is the node's tint (a texture material's colour is its texture): a deeper
+                    # yellow than the lantern's GLOW_YELLOW, so the lantern under it stays warm instead of white
+                    w.spawn(self.glow, parent=lamp_node, position=(0.7, 3.2, 0.0), billboard="full", tint=P.YELLOW)
         self.houses = 0
         for bx in range(n):
             for bz in range(n):
