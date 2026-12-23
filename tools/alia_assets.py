@@ -19,7 +19,8 @@ alia.toml:
     glb = ["pipeline/models/*.glb"]           # each: alia_import.import_glb, prefix = the file's name
     png = ["pipeline/textures/*.png"]         # each: alia_import.add_png, name = the file's name
     atlas = { ui = ["pipeline/ui/*.png"] }    # each: alia_import.add_atlas, the files' names are the regions
-    options = { colors = "palette", mipmaps = true }     # for every file of this pack; compress = "etc2": ETC2
+    options = { colors = "palette", mipmaps = true }     # for every file of this pack; compress = "etc2": ETC2;
+                                                         # max_size = 512: textures scaled down to fit
     [assets.pack.files."pipeline/textures/floor.png"]   # for one file
     wrap = "repeat"
 
@@ -46,8 +47,9 @@ import alia_pack
 
 VERSION = 1
 STAMP = ".alia-assets.json"
-GLB_OPTIONS = {"prefix", "merge", "colors", "shading", "scale", "filter", "mipmaps", "palette", "compress", "rig"}
-PNG_OPTIONS = {"name", "filter", "wrap", "mipmaps", "compress"}
+GLB_OPTIONS = {"prefix", "merge", "colors", "shading", "scale", "filter", "mipmaps", "palette", "compress", "rig",
+               "max_size"}
+PNG_OPTIONS = {"name", "filter", "wrap", "mipmaps", "compress", "max_size"}
 ATLAS_OPTIONS = {"filter", "mipmaps", "padding", "compress"}  # from the pack's options (and files.<atlas name>)
 PACK_KEYS = {"out", "glb", "png", "atlas", "options", "files"}
 ASSETS_KEYS = {"build", "plugins", "pack", "options", "budget"}

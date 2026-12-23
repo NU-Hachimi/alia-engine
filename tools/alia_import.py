@@ -161,19 +161,56 @@ def read_png(src):
     return w, h, bytes(out)
 
 
-def add_png(writer, src, name=None, filter="nearest", wrap="clamp", mipmaps=False, compress=None):
+def add_png(writer, src, name=None, filter="nearest", wrap="clamp", mipmaps=False, compress=None, max_size=None):
     """A PNG (or JPEG) file as a texture of the pack (PackWriter.add_texture), named after the file by default.
-    compress 'etc2': decoded here and stored ETC2-compressed (PNG only; docs/textures.md T3c). Returns the name."""
+    compress 'etc2': decoded here and stored ETC2-compressed (docs/textures.md T3c). max_size: an image whose longer
+    side is over it is scaled down (averaging, as the engine does) and stored as PNG (or compressed). Returns the
+    name. JPEG with compress or max_size, and any scaling, use alia_engine's decoder (there wherever alia assets
+    runs)."""
     if name is None:
         if not isinstance(src, (str, os.PathLike)):
             raise AssetError("add_png: name= is needed for bytes")
         name = os.path.splitext(os.path.basename(os.fspath(src)))[0]
     data, _, where = _source(src)
     try:
-        _add_image(writer, name, data, filter, wrap, mipmaps, compress, where)
+        _add_image(writer, name, data, filter, wrap, mipmaps, compress, where, max_size)
     except alia_pack.PackError as err:
         raise AssetError(f"{where}: {err}") from None
     return name
+
+
+def _engine(why):
+    try:
+        import alia_engine
+    except ImportError:
+        raise AssetError(f"{why} needs the engine's module (alia_engine; alia assets runs with it)") from None
+    return alia_engine
+
+
+def decode_image(src, max_size=None):
+    """A PNG or JPEG (a path or the bytes) -> (width, height, rgba), top row first; with max_size, scaled down
+    (averaging, the engine's box filter) so the longer side is at most max_size. PNG is read here (read_png);
+    JPEG and scaling need alia_engine (its decoder and filter, so the result is the engine's)."""
+    data, _, where = _source(src)
+    return _decode(data, max_size, where)
+
+
+def _decode(data, max_size, where):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        width, height, rgba = read_png(data)
+    elif data[:2] == b"\xff\xd8":
+        try:
+            width, height, rgba = _engine(f"{where}: a JPEG").decode_image(data)
+        except ValueError as err:
+            raise AssetError(f"{where}: {err}") from None
+    else:
+        raise AssetError(f"{where}: neither PNG nor JPEG")
+    if max_size is not None:
+        if int(max_size) < 1:
+            raise AssetError(f"{where}: max_size must be at least 1")
+        if max(width, height) > max_size:
+            width, height, rgba = _engine(f"{where}: max_size").shrink_image(width, height, rgba, int(max_size))
+    return width, height, rgba
 
 
 COMPRESS = (None, "etc2")
@@ -184,25 +221,29 @@ def _add_compressed(writer, name, width, height, rgba, compress, filter, wrap, m
     pack. The engine module is there wherever alia assets runs (the runtime image) and in the engine's tests."""
     if compress not in COMPRESS:
         raise AssetError(f"{name}: compress None or 'etc2', not {compress!r}")
-    try:
-        import alia_engine
-    except ImportError:
-        raise AssetError(f"{name}: compress='etc2' needs the engine's module (alia_engine) to encode") from None
+    alia_engine = _engine(f"{name}: compress='etc2'")
     if width > 2048 or height > 2048:
         raise AssetError(f"{name}: {width}x{height}: a compressed texture is at most 2048 on each side")
     fmt, levels = alia_engine.encode_etc2(width, height, rgba, mipmaps=mipmaps)
     writer.add_compressed_texture(name, width, height, fmt, levels, filter=filter, wrap=wrap, regions=regions)
 
 
-def _add_image(writer, name, data, filter, wrap, mipmaps, compress, where):
-    """A PNG or JPEG file's bytes as a texture: as it is, or (compress) decoded and compressed (PNG only)."""
-    if not compress:
+def _add_image(writer, name, data, filter, wrap, mipmaps, compress, where, max_size=None):
+    """A PNG or JPEG file's bytes as a texture: as it is (the file), or decoded when it must be compressed or is
+    over max_size (then compressed, or stored as a PNG of the scaled pixels)."""
+    size = alia_pack.image_size(data)
+    if size is None:
+        raise AssetError(f"{where}: neither PNG nor JPEG")
+    side = max(size)
+    shrink = max_size is not None and side > max_size
+    if not compress and not shrink:
         writer.add_texture(name, data, filter=filter, wrap=wrap, mipmaps=mipmaps)
         return
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise AssetError(f"{where}: compress='etc2' takes PNG images (this one isn't: save it as PNG)")
-    width, height, rgba = read_png(data)
-    _add_compressed(writer, name, width, height, rgba, compress, filter, wrap, mipmaps)
+    width, height, rgba = _decode(data, max_size if shrink else None, where)
+    if compress:
+        _add_compressed(writer, name, width, height, rgba, compress, filter, wrap, mipmaps)
+    else:
+        writer.add_texture(name, write_png(width, height, rgba), filter=filter, wrap=wrap, mipmaps=mipmaps)
 
 
 def write_png(width, height, rgba):
@@ -288,8 +329,7 @@ def add_atlas(writer, name, images, padding=None, filter="nearest", mipmaps=Fals
         if isinstance(src, tuple):
             decoded[region] = src
         else:
-            w, h, rgba = read_png(src)
-            decoded[region] = (w, h, rgba)
+            decoded[region] = decode_image(src)
     width, height, rgba, rects = pack_atlas(decoded, padding, max_side, align=4 if compress else 1)
     try:
         if compress:
@@ -653,7 +693,7 @@ def _nearest(rgb, palette):
 
 
 def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="smooth", scale=1.0, filter=None,
-               mipmaps=False, palette=None, warnings=None, compress=None, rig=None):
+               mipmaps=False, palette=None, warnings=None, compress=None, rig=None, max_size=None):
     """A glTF 2.0 file's meshes, materials and textures into `writer` (an alia_pack.PackWriter). Returns
     {"meshes": [...], "materials": [...], "textures": [...], "rigs": [...]}, the names added:
 
@@ -669,7 +709,8 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
     colours) or "palette" (each triangle snapped to the nearest of `palette`, default the engine's default palette:
     the handheld's flat look). shading: "smooth", "flat" or "unlit" (materials with KHR_materials_unlit are unlit
     anyway). filter: a texture's filter; default its sampler's magFilter, else "nearest". mipmaps: for every texture.
-    compress 'etc2': textures stored ETC2-compressed (their images must be PNG; docs/textures.md T3c).
+    compress 'etc2': textures stored ETC2-compressed (docs/textures.md T3c). max_size: textures whose longer side
+    is over it are scaled down (as add_png).
     What isn't carried over (metal / roughness, emissive, a factor on a textured material, texture transforms) is
     reported in `warnings` (a list, appended to) when one is given."""
     data, _, where = _source(src)
@@ -698,7 +739,7 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
             while unique in taken:
                 unique, n = f"{label}.{n}", n + 1
             _add_image(writer, unique, scene.images[index].data, filter or mat.filter or "nearest", mat.wrap or "repeat",
-                       mipmaps, compress, f"{where}: image {scene.images[index].name}")
+                       mipmaps, compress, f"{where}: image {scene.images[index].name}", max_size)
             image_names[index] = unique
             names["textures"].append(unique)
         return image_names[index]

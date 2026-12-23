@@ -543,4 +543,55 @@ png = ["pipeline/textures/*.png"]
         a = e.load_assets(open(os.path.join(root, "assets", "robot.apak"), "rb").read())
         check(a.textures["floor"].gpu_bytes == floor["gpu_bytes"], "ETC2: the same as the engine's Texture.gpu_bytes")
 
+# ---- max_size, JPEG (alia_engine's decoder and box filter) -------------------------------------------------------
+JPEG = __import__("base64").b64decode("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAQACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDxSiiivzc/tU8vooor/R0/gc//2Q==")   # 32 x 16: red left half, blue right (PIL, quality 90)
+if ae is not None:
+    import alia_pack
+    w_, h_, px_ = alia_import.decode_image(JPEG)
+    left, right = px(px_, w_, 4, 8), px(px_, w_, 28, 8)
+    check((w_, h_) == (32, 16) and near(left, (200, 40, 40), 8) and near(right, (40, 40, 200), 8),
+          f"decode_image: a JPEG through the engine's decoder ({left} {right})")
+    w_, h_, px_ = alia_import.decode_image(JPEG, max_size=8)
+    check((w_, h_) == (8, 4) and near(px(px_, w_, 0, 0), (200, 40, 40), 8), f"decode_image(max_size=8): 8 x 4 ({w_} {h_})")
+    quads = rgba_png(64, 32, lambda x, y: [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 255, 255)]
+                     [(y // 16) * 2 + x // 32])
+    wp = PackWriter()
+    alia_import.add_png(wp, quads, name="small", max_size=16)
+    alia_import.add_png(wp, quads, name="kept", max_size=64)
+    alia_import.add_png(wp, JPEG, name="jpeg_etc2", compress="etc2")
+    alia_import.add_png(wp, JPEG, name="jpeg_small", max_size=16)
+    ent = alia_pack.read(wp.bytes())
+    small = ent[(alia_pack.TEXTURE, "small")]
+    sw, sh, sfmt = struct.unpack_from("<HHB", small)
+    check((sw, sh, sfmt) == (16, 8, 0), f"add_png(max_size=16): a 64 x 32 PNG stored as a 16 x 8 PNG ({sw} {sh} {sfmt})")
+    w_, h_, px_ = read_png(small[12:])
+    check(px(px_, w_, 0, 0)[:3] == (255, 0, 0) and px(px_, w_, 15, 7)[:3] == (255, 255, 255),
+          "... its pixels averaged from the source (each quarter its own colour)")
+    check(ent[(alia_pack.TEXTURE, "kept")][12:] == quads, "an image within max_size is stored as it was (the same bytes)")
+    check(struct.unpack_from("<HHB", ent[(alia_pack.TEXTURE, "jpeg_etc2")]) == (32, 16, 1),
+          "a JPEG with compress='etc2': decoded and compressed (it was refused before)")
+    check(struct.unpack_from("<HHB", ent[(alia_pack.TEXTURE, "jpeg_small")]) == (16, 8, 0),
+          "a JPEG over max_size: scaled and stored as PNG")
+    check(raises(lambda: alia_import.add_png(PackWriter(), quads, name="x", max_size=0), "max_size"),
+          "max_size 0: an error")
+    big = Gltf()
+    big_tex = big.image(quads, "quads")
+    big.node(mesh=big.mesh([big.prim(QUAD_P, QUAD_I, big.material(name="m", pbrMetallicRoughness={
+        "baseColorTexture": {"index": big_tex}}), uv=QUAD_UV)]))
+    wg = PackWriter()
+    import_glb(wg, big.glb(), prefix="g", max_size=32)
+    gw = struct.unpack_from("<HH", alia_pack.read(wg.bytes())[(alia_pack.TEXTURE, "g/quads")])
+    check(gw == (32, 16), f"import_glb(max_size=32): the glTF's texture scaled ({gw})")
+    t = e.load_assets(wp.bytes()).textures
+    check((t["small"].width, t["jpeg_etc2"].format) == (16, "etc2"), "the engine loads them: the scaled size, ETC2")
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "pipeline"))
+        open(os.path.join(root, "pipeline", "photo.jpg"), "wb").write(JPEG)
+        open(os.path.join(root, "alia.toml"), "w").write(
+            '[game]\nname = "t"\n[[assets.pack]]\nout = "assets/p.apak"\npng = ["pipeline/*.jpg"]\n'
+            'options = { max_size = 16, compress = "etc2" }\n')
+        check(alia_assets.main(["--root", root]) == 0 and struct.unpack_from("<HHB", alia_pack.read(open(
+            os.path.join(root, "assets", "p.apak"), "rb").read())[(alia_pack.TEXTURE, "photo")]) == (16, 8, 1),
+            "alia assets: max_size and compress for a JPEG")
+
 sys.exit(1 if failures else 0)

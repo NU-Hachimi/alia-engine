@@ -16,6 +16,7 @@
 #include <stdexcept>
 
 #include "asset/etc2.hpp"
+#include "core/image.hpp"
 #include "core/log.hpp"
 #include "runtime/app.hpp"
 #include "runtime/engine.hpp"
@@ -645,6 +646,41 @@ NB_MODULE(alia_engine, m) {
         "ETC2-compress an image (docs/textures.md T3c; the pack tools call it): -> (format, [level bytes]). format "
         "'etc2' (RGB, 8 bytes a 4x4 block) or 'etc2a' (RGBA, 16): alpha None picks by whether any pixel is less than "
         "opaque. Levels: the image, then with mipmaps each half down to 1x1, stored bottom row first (GL's order).");
+    m.def(
+        "decode_image",
+        [](const nb::bytes& data) {
+            Image img;
+            std::string error;
+            bool ok;
+            {
+                nb::gil_scoped_release unlocked;
+                ok = decode_image(reinterpret_cast<const uint8_t*>(data.data()), data.size(), &img, &error);
+            }
+            if (!ok) throw nb::value_error(("decode_image: " + error).c_str());
+            return nb::make_tuple(img.width, img.height,
+                                  nb::bytes(reinterpret_cast<const char*>(img.rgba.data()), img.rgba.size()));
+        },
+        "data"_a,
+        "A PNG or JPEG file's bytes -> (width, height, rgba): RGBA8, top row first, with the decoder the engine "
+        "loads textures with (the import tools use it for JPEG; docs/import.md).");
+    m.def(
+        "shrink_image",
+        [](int width, int height, const nb::bytes& rgba, int max_side) {
+            if (width <= 0 || height <= 0 || max_side <= 0 || rgba.size() != size_t(width) * height * 4)
+                throw nb::value_error("shrink_image: width, height, max_side > 0 and width * height * 4 bytes of RGBA");
+            Image img{width, height, {}}, out;
+            img.rgba.assign(reinterpret_cast<const uint8_t*>(rgba.data()),
+                            reinterpret_cast<const uint8_t*>(rgba.data()) + rgba.size());
+            {
+                nb::gil_scoped_release unlocked;
+                out = shrink(img, max_side);
+            }
+            return nb::make_tuple(out.width, out.height,
+                                  nb::bytes(reinterpret_cast<const char*>(out.rgba.data()), out.rgba.size()));
+        },
+        "width"_a, "height"_a, "rgba"_a, "max_side"_a,
+        "An image scaled down so its longer side is at most max_side, by averaging (a box filter: what the engine "
+        "does to textures over max_size) -> (width, height, rgba); smaller images come back as they are.");
     m.def("strip_runtime_flags",
           [](std::vector<std::string> args) {
               runtime::RunOptions o;
@@ -1947,6 +1983,14 @@ NB_MODULE(alia_engine, m) {
              "The camera's image in a box, scene pixels: cropped to fill it, or with fit all of it, centred; color "
              "multiplies it. Black until there is an image.")
         .def("end_frame", [](PyEngine& e) { e.get().end_frame(); }, "Render the draw list and present it.")
+        .def(
+            "finish",
+            [](PyEngine& e) {
+                nb::gil_scoped_release unlocked;
+                e.get().finish();
+            },
+            "Wait until the GPU has finished every frame so far (benchmarks: N frames, then finish(), then the clock; "
+            "a game never needs it).")
         .def("screenshot",
              [](PyEngine& e, const std::string& path, bool scene_only) {
                  std::string err;

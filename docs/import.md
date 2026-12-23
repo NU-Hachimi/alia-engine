@@ -53,7 +53,7 @@ triangles = 3000
 
 ```python
 from alia_pack import PackWriter
-from alia_import import import_glb, add_png, add_atlas, read_png, read_glb
+from alia_import import import_glb, add_png, add_atlas, read_png, read_glb, decode_image
 
 w = PackWriter()
 names = import_glb(w, "pipeline/models/crate.glb",
@@ -64,14 +64,17 @@ names = import_glb(w, "pipeline/models/crate.glb",
                    scale=1.0,             # 文件不是米的时候
                    filter=None,           # 纹理过滤；默认用文件里采样器的 magFilter，没有就 nearest
                    mipmaps=False,
-                   compress=None,         # "etc2"：纹理压成 ETC2 存（图片要是 PNG；docs/textures.md T3c）
+                   compress=None,         # "etc2"：纹理压成 ETC2 存（PNG、JPEG 都行；docs/textures.md T3c）
+                   max_size=None,         # 512 之类：长边超过它的纹理缩小（§2.1）
                    rig=None,              # "名字"（或 True：用 prefix）：节点层级当刚体 rig（§4.1）；这时不看 merge
                    warnings=[])           # 没带过来的东西（下表）记在这里
 # -> {"meshes": [...], "materials": [...], "textures": [...], "rigs": [...]}
-add_png(w, "pipeline/textures/wood.png", wrap="repeat")       # 一个纹理，名字是文件名（PackWriter.add_texture）；compress="etc2" 压缩
+add_png(w, "pipeline/textures/wood.png", wrap="repeat")       # 一个纹理，名字是文件名（PackWriter.add_texture）；compress="etc2" 压缩，
+                                                              # max_size= 缩小（PNG、JPEG）
 add_atlas(w, "ui", {"heart": "pipeline/ui/heart.png"}, padding=None, filter="nearest", mipmaps=False)  # 图集（T3b）；compress 同上
 
 width, height, rgba = read_png("pipeline/parts/eyes.png")     # 像素（RGBA，从上往下）：自己在 CPU 上合成的时候
+width, height, rgba = decode_image("photo.jpg", max_size=512) # PNG 或 JPEG，可以顺便缩小（用引擎的解码器和缩小，§2.1）
 scene = read_glb("pipeline/hair/bob.glb", merge=True, scale=1) # GlbScene：.meshes（数组）、.materials、.images
 scene = read_glb("pipeline/robot.glb", rig=True)              # 再加 .nodes：GlbNode(name, parent, offset, mesh)，父节点在前
 ```
@@ -92,6 +95,16 @@ scene = read_glb("pipeline/robot.glb", rig=True)              # 再加 .nodes：
 | 金属度、粗糙度、法线贴图、遮蔽 | 丢掉（掌机的着色模型，`api.md` §2） |
 | 自发光、贴图上的颜色因子、`KHR_texture_transform`、镜像重复、蒙皮、变形目标 | 不带过来，记一条警告（蒙皮的模型按静止姿势导入） |
 | 线、点；Draco / meshopt 压缩；稀疏访问器；不是 PNG / JPEG 的图片 | 报错（导出时关掉） |
+
+### 2.1 纹理太大：`max_size`
+
+外面来的模型常带 2048 甚至 4096 的贴图（Khronos 的示例模型都是 2048），掌机上没必要：内部分辨率 640×360，铺满全屏的贴图横着
+也只显示 640 个纹素左右。`max_size=512`（`alia assets` 里是选项 `max_size = 512`）把长边超过它的纹理按比例缩小（按面积平均，
+和引擎加载时缩小大图是同一个盒式滤波），再照常存：不压缩就存成缩小后的 PNG，`compress = "etc2"` 就压缩缩小后的像素。没超的原样
+存（字节不变）。
+
+JPEG 的解码、缩小都用引擎模块里的 C++（`ae.decode_image`、`ae.shrink_image`，和运行时加载纹理是同一套 stb 解码）；`alia assets`
+在运行时镜像里跑，引擎一直在。PNG 不缩小、不压缩时导入器自己读（纯 Python）。所以 JPEG 现在也能压成 ETC2 了。
 
 `.gltf`（JSON + 旁边的 `.bin` 和图片）和 `.glb` 都能读。从 Blender 导出：File → Export → glTF 2.0，格式 glb，不开压缩。
 

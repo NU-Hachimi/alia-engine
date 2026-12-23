@@ -275,6 +275,7 @@ class Sandbox:
         self.textures(e, w)
         self.motion(e, w)
         self.sprites(e, w)
+        self.imported(e, w)
         self.heartbeat, self.beating, self.hit_until = False, False, 0.0  # rumble (docs/api.md §7): L2, R2
 
         cam = w.camera
@@ -362,6 +363,38 @@ class Sandbox:
             w.spawn_emitter(sparks, parent=node, rate=2.5, seed=3 + k)
             self.coins.append((node, kit.Flipbook(spin, fps=12, offset=k), x))
         self.labels.append(((0.0, 1.9, -8.0), "SPRITES: ATLAS  BILLBOARD  FLIPBOOK"))
+
+    def imported(self, e, w):
+        """An outside model (docs/import.md): the Khronos sample Lantern, a glTF as it came (pipeline/models/README.md).
+        `alia assets` made assets/models.apak from it: its nodes a rig (post, chain, lantern), its 2048 JPEG texture
+        scaled to 512 and ETC2-compressed. The lantern is put under the chain (set_parent, keep_world) and the chain
+        swings about its top: two bones moved by game code. A soft ADD glow sits in the lantern."""
+        self.lantern = None
+        path = next((p for p in (os.path.join(HERE, "assets", "models.apak"), os.path.join(HERE, "..", "assets", "models.apak"))
+                     if os.path.exists(p)), None)
+        if path is None:
+            self.labels.append(((17.5, 3.4, -14.0), "IMPORTED: NO ASSETS/MODELS.APAK (ALIA ASSETS)"))
+            return
+        rig = e.load_assets(path).rigs["lantern"]
+        post = w.spawn_rig(rig, position=(17.5, 0.0, -14.0))
+        chain, lamp = post.bone("LanternPole_Chain"), post.bone("LanternPole_Lantern")
+        lamp.set_parent(chain, keep_world=True)          # the lantern hangs from the chain from now on
+        glow = e.create_material(ae.Material(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE,
+                                             texture=kit.glow_texture(e), alpha_mode=ae.AlphaMode.ADD,
+                                             palette_index=YELLOW))
+        w.spawn(e.create_mesh(kit.sprite(0.7, 0.7, glow, pivot=(0.5, 0.5))), parent=lamp, billboard="full",
+                tint=YELLOW)
+        self.lantern = (chain, chain.position)
+        self.labels.append(((17.5, 3.4, -14.0), "IMPORTED GLTF: RIG  MAX_SIZE  ETC2"))
+
+    def update_imported(self):
+        if self.lantern is None:
+            return
+        chain, pivot = self.lantern                       # the chain's middle; it swings about its top
+        a = 0.3 * math.sin(self.t * 2.2)
+        top = 0.065                                       # half the chain's length (0.13 m)
+        chain.position = (pivot[0] + top * math.sin(a), pivot[1] + top - top * math.cos(a), pivot[2])
+        chain.roll = a
 
     def update_rumble(self, e):
         """The motors (e.rumble_pattern with alia_kit's presets): L2 a hit, R2 a heartbeat that goes on until R2 again.
@@ -464,6 +497,7 @@ class Sandbox:
         self.fly.update((dead(i.lx), dead(i.ly)), (dead(i.rx), dead(i.ry)), up, dt, floor=0.3)  # alia_kit
         self.update_motion(e, dt)
         self.update_sprites(dt)
+        self.update_imported()
         self.update_rumble(e)
         # Exhibits turn, the fading cube breathes, the hierarchy spins: all world nodes, interpolated.
         for node, speed in self.spinning:

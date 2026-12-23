@@ -119,7 +119,7 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
   [[assets.pack]]
   out = "assets/props.apak"
   glb = ["pipeline/models/*.glb"]
-  options = { compress = "etc2", mipmaps = true }   # png、atlas、glb 的纹理都行（源图要是 PNG）
+  options = { compress = "etc2", mipmaps = true }   # png、atlas、glb 的纹理都行（源图 PNG 或 JPEG；max_size 先缩小，import.md §2.1）
   ```
   ```python
   add_png(w, "pipeline/wood.png", compress="etc2")              # alia_import：add_png、add_atlas、import_glb 都有 compress

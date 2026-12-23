@@ -122,6 +122,8 @@ ae.run(Game(), argv=sys.argv[1:], title="Game", fixed_hz=60, app_id="com.example
 | `e.lens`、`e.hud_lens(x, y, w, h, fit=False, color=…)` | 掌机的相机（`docs/camera.md`，main 上新加的）：打开、状态、拍照（可以连游戏画面一起拍：照片模式）；相机画面画进 HUD 的框里 |
 | `e.load_texture(path 或 bytes, max_size=2048, filter="nearest", wrap="clamp", mipmaps=False)`、`e.load_texture_async(...)`、`e.create_texture(w, h, rgba, ...)`、`e.hud_image(tex, x, y, w, h, fit=False, color=…, src=None)` | 纹理和 HUD 里的图片（`docs/textures.md`，main 上新加的）：PNG / JPEG；资源包里的纹理用 `load_assets` |
 | `e.screenshot(path)`、`e.scene_size`、`e.stats`、`e.describe()` | `scene_size`：场景（HUD）像素，默认 (640, 360) |
+| `e.finish()` | 等 GPU 把到现在为止的帧都画完：只给跑分用（N 帧、`finish()`、看表），游戏用不着（`apps/town` 的 `--bench`） |
+| `ae.decode_image(bytes)` → `(w, h, rgba)`、`ae.shrink_image(w, h, rgba, max_side)` → `(w, h, rgba)`、`ae.encode_etc2(...)` | 给打包工具用的（`docs/import.md` §2.1、`textures.md` T3c）：引擎加载纹理用的 PNG / JPEG 解码、盒式缩小、ETC2 编码 |
 
 `e.frame` 的字段（颜色是 0xRRGGBB 的整数；距离是米；角度是弧度）：
 

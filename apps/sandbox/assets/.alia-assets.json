@@ -1,5 +1,9 @@
 {
  "outputs": {
+  "assets/models.apak": {
+   "key": "4f1c797fa63fbf68cabdca880c5562701ce92c52071aea5a3d6db7fabcda3ea7",
+   "sha256": "54c8cf57170137a025a687ef24cfc57f11801d9aa42abe5e017008a974ed711c"
+  },
   "assets/sprites.apak": {
    "key": "b66ad9de948a640d2fbab946b9f5b314d5ad480679bcfa05faafe5daecc32393",
    "sha256": "899b6eea1ecd437e27a7fe90e79b64141010d1d14a744da95ac382c9b9e2f0fa"
