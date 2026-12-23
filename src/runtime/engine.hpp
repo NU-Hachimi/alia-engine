@@ -144,7 +144,7 @@ public:
     // (black while there is none); color multiplies it (0xRRGGBBAA).
     void hud_lens(float x, float y, float w, float h, bool fit, uint32_t color);
 
-    // Photos (docs/camera.md): the lens's photo alone, or composited like a game's photo mode: the frame
+    // Photos (docs/camera.md): the lens's photo alone, or a composite (an AR photo: the frame
     // shown when it was asked for, rendered again at width x height with the full-resolution photo in place
     // of the live camera image; scene false leaves the 3D world out (the photo fills the background), hud
     // false the HUD. Asynchronous: photo(id) until done.

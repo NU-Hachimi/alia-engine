@@ -53,7 +53,7 @@ e.hud_image(tex, x, y, w, h, fit=False, color=0xFFFFFFFF, src=None)   # src=(u0,
 - **半透明**：`BLEND` 时纹理的 alpha 乘 `opacity`。
 - **镂空**：`alpha_mode=CUTOUT`（纹理的 alpha 低于一半就不画）：树叶、栅栏、头发。不排序、照常合批，比 `BLEND` 便宜。
 - **合批**：同一个网格、同一个材质（所以同一张纹理）的实例照常一次 instanced draw；纹理多了 draw 就多，图集（第三步）把小图合成一张。
-- **相机画面贴在物体上**：材质的 `texture=e.lens.texture`（电视屏幕、魔镜）；照片模式里换成那张全分辨率照片。
+- **相机画面贴在物体上**：材质的 `texture=e.lens.texture`（电视屏幕、魔镜）；合成照片（`lens.photo(scene=True)`）里换成那张全分辨率照片。
 - **资源包**：材质可以是 `colour 2`（texture）、`alpha mode 2`（cutout），纹理也在包里、按名字引用（§4）。
 - 例子：sandbox 的 TEXTURES 展台（箱子、染色、镂空的树丛、平铺的地面、每帧更新的屏幕）。测试：`tests/test_textured_materials.py`。
 

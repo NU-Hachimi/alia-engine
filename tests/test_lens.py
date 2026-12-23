@@ -248,7 +248,7 @@ with tempfile.TemporaryDirectory() as tmp:
     while not inflight.done and time.time() < deadline:
         frames(e, 1)
 
-    # photo mode: the frame rendered again at the size asked for, the photo in place of the live image
+    # a composite photo: the frame rendered again at the size asked for, the photo in place of the live image
     def composite(**kw):
         p = cam.photo(**kw)
         deadline = time.time() + 10
@@ -268,12 +268,12 @@ with tempfile.TemporaryDirectory() as tmp:
         return size, [pixel(path, int(x * 639), int(y * 359)) for x, y in at]
     e.frame.lens_background = "cover"
     p = composite(scene=False, hud=True, size=(320, 180))
-    check(p.jpeg and p.jpeg[:2] == b"\xff\xd8", f"photo mode: a JPEG ({p.error})")
+    check(p.jpeg and p.jpeg[:2] == b"\xff\xd8", f"composite photo: a JPEG ({p.error})")
     if p.jpeg:
         size, (box, left, right) = look(p.jpeg, [(0.05, 0.08), (0.3, 0.6), (0.8, 0.6)])
-        check(size == (320, 180), f"photo mode: the size asked for ({size})")
+        check(size == (320, 180), f"composite photo: the size asked for ({size})")
         check(near(box, (0, 255, 0), 40) and near(left, RED, 40) and near(right, BLUE, 40),
-              f"photo mode: the photo fills it, the HUD on top ({box} {left} {right})")
+              f"composite photo: the photo fills it, the HUD on top ({box} {left} {right})")
     e.frame.lens_background = "off"
     e.frame.sky_top = e.frame.sky_horizon = 0x804020
     e.frame.fog_steps = 0
@@ -283,9 +283,9 @@ with tempfile.TemporaryDirectory() as tmp:
     if p.jpeg:
         size, (corner, middle) = look(p.jpeg, [(0.05, 0.08), (0.5, 0.5)])
         check(near(corner, (0x80, 0x40, 0x20), 40) and not near(middle, (0x80, 0x40, 0x20), 60),
-              f"photo mode, scene without the HUD: the sky and the 3D box as on screen, no HUD box ({corner} {middle})")
+              f"composite photo, scene without the HUD: the sky and the 3D box as on screen, no HUD box ({corner} {middle})")
     else:
-        check(False, f"photo mode, scene: {p.error}")
+        check(False, f"composite photo, scene: {p.error}")
     p = cam.photo()
     deadline = time.time() + 5
     while not p.done and time.time() < deadline:

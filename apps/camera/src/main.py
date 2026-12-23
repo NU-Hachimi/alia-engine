@@ -1,18 +1,21 @@
-"""alia-engine camera test (docs/camera.md): the camera's image behind a 3D scene, a viewfinder box, photos,
+"""alia-engine camera test (docs/camera.md): the camera's image behind a 3D scene, a viewfinder box, a photo mode,
 and the camera's state, mode and frame rate. Run from apps/camera/ (docs/project.md):
 
     alia cart && alia install                    as a cart on the board (the camera needs the handheld)
     alia run                                     on the PC: no camera service there yet ("unavailable")
 
-Screenshots are the system's (its screenshot key puts what is on the screen into the system album); a photo is
-the game's own: a button takes the player into photo mode, and the shutter there takes it. Photos go into the
-cart's saves as photo-N.jpg (the system's "save to album" isn't there yet) and the album here shows them.
+Screenshots are the system's (its screenshot key puts what is on the screen into the system album). The photo mode
+is the game's own, as in other games: entering it changes nothing on the screen, the game holds still, its
+settings (hide the HUD, hide the objects) show on the screen as they are changed, the shutter takes exactly what is
+on the screen (without the photo mode's own panel), and leaving puts everything back as it was. Photos go into the
+cart's saves as photo-N.png (the system's "save to album" isn't there yet) and the album here shows them.
 
 Controls:
     Y (west)       photo mode
+      L1             HUD shown / hidden
+      R1             objects shown / hidden
       A (east)       the shutter
-      Y (west)       what goes into the photo: the camera only / + the 3D scene / + the scene and the HUD
-      B (south)      back
+      B (south)      back (the settings end with the photo mode)
     B (south)      background: cover / fit / off (with off, a viewfinder box instead)
     START          close the camera / open it again
     X (north)      the album: the photos (src/album.py)
@@ -21,6 +24,7 @@ Controls:
 
 import os
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "python"))  # the cart's engine
@@ -31,7 +35,17 @@ from album import Album  # noqa: E402
 
 WHITE, DIM, SHADOW = 0xFFFFFFFF, 0xC0C8D0FF, 0x000000C0
 BACKGROUNDS = ("cover", "fit", "off")
-PHOTO_KINDS = (("camera only", False, False), ("camera + scene", True, False), ("camera + scene + HUD", True, True))
+FLASH = 0.12  # s of white after the shutter
+
+
+class PhotoMode:
+    """The photo mode's settings. A fresh one each time the mode is entered: nothing carries over."""
+
+    def __init__(self):
+        self.hud = True       # the game's HUD shown
+        self.objects = True   # the 3D objects shown
+        self.shutter = 0      # 1: asked for, the next frame is drawn without the panel; 2: that frame is on the screen
+        self.flash_until = 0.0
 
 
 class Game:
@@ -40,14 +54,10 @@ class Game:
         e.world.camera.position, e.world.camera.yaw = (0, 2, 0), 0.0
         self.background = 0
         # carry on after what's saved already (a relaunch must not write over photo-1)
-        def last(prefix):
-            nums = [int(n[len(prefix):].split(".")[0]) for n in ae.save.names()
-                    if n.startswith(prefix) and n[len(prefix):].split(".")[0].isdigit()]
-            return max(nums, default=0)
-        self.photos, self.shot, self.note = last("photo-"), None, ""
-        self.photo_mode, self.shutter = False, False  # shutter: the photo was asked for this step (no hints drawn)
+        nums = [int(n[6:].split(".")[0]) for n in ae.save.names() if n.startswith("photo-") and n[6:].split(".")[0].isdigit()]
+        self.photos, self.note = max(nums, default=0), ""
+        self.photo = None  # PhotoMode while in it
         self.album = None
-        self.kind = 0
         self.rate, self.last_seq, self.last_t = 0.0, None, time.monotonic()
         e.lens.open()
 
@@ -57,62 +67,87 @@ class Game:
             if not self.album.step(i):
                 self.album = None
             return
-        if i.pressed & ae.NORTH:
-            self.album = Album(e)
-            return
-        self.cube.yaw += (0.6 + i.lx * 3) * dt
-        self.cube.pitch += i.ly * 3 * dt
-        cam = e.lens
-        self.shutter = False
-        if self.photo_mode:
-            if i.pressed & ae.SOUTH:
-                self.photo_mode = False
-            if i.pressed & ae.WEST:
-                self.kind = (self.kind + 1) % len(PHOTO_KINDS)
-            if i.pressed & ae.EAST and self.shot is None:
-                _, scene, hud = PHOTO_KINDS[self.kind]
-                self.shot, self.note, self.shutter = cam.photo(scene=scene, hud=hud), "taking a photo...", True
+        if self.photo:
+            self.photo_step(i)
         else:
-            if i.pressed & ae.WEST:
-                self.photo_mode = True
-            if i.pressed & ae.SOUTH:
-                self.background = (self.background + 1) % len(BACKGROUNDS)
-            if i.pressed & ae.START:
-                if cam.state == "closed":
-                    cam.open()
-                else:
-                    cam.close()
-        if self.shot is not None and self.shot.done:
-            if self.shot.jpeg:
-                name = f"photo-{self.photos + 1}.jpg"
-                try:
-                    ae.save.write(name, self.shot.jpeg)
-                    self.photos += 1
-                    self.note = f"saved {name} ({len(self.shot.jpeg) // 1024} KiB)"
-                except OSError as err:  # ENOSPC: the cart's save quota ([save] quota_kb) is full
-                    self.note = f"not saved: {err.strerror or err}. X: the album, Y twice there deletes"
-            else:
-                self.note = f"photo failed: {self.shot.error}"
-            self.shot = None
+            self.play_step(e, i, dt)
+        self.cube.visible = self.photo is None or self.photo.objects
         e.frame.lens_background = BACKGROUNDS[self.background]
         # the camera's frame rate, from its sequence numbers
-        now = time.monotonic()
+        cam, now = e.lens, time.monotonic()
         if now - self.last_t >= 1.0:
             seq = cam.frame.sequence if cam.frame else None
             if seq is not None and self.last_seq is not None:
                 self.rate = (seq - self.last_seq) / (now - self.last_t)
             self.last_seq, self.last_t = seq, now
 
+    def play_step(self, e, i, dt):
+        if i.pressed & ae.NORTH:
+            self.album = Album(e)
+            return
+        if i.pressed & ae.WEST:
+            self.photo, self.note = PhotoMode(), ""
+            return
+        self.cube.yaw += (0.6 + i.lx * 3) * dt  # the game: the cube turns (it holds still in the photo mode)
+        self.cube.pitch += i.ly * 3 * dt
+        if i.pressed & ae.SOUTH:
+            self.background = (self.background + 1) % len(BACKGROUNDS)
+        if i.pressed & ae.START:
+            if e.lens.state == "closed":
+                e.lens.open()
+            else:
+                e.lens.close()
+
+    def photo_step(self, i):
+        p = self.photo
+        if p.shutter:
+            return  # the shot is being taken
+        if i.pressed & ae.SOUTH:
+            self.photo = None  # back: the settings go with it
+            return
+        if i.pressed & ae.L1:
+            p.hud = not p.hud
+        if i.pressed & ae.R1:
+            p.objects = not p.objects
+        if i.pressed & ae.EAST:
+            p.shutter = 1
+
     def render(self, e, alpha):
         if self.album:
             self.album.update()
             self.album.render()
             return
+        p = self.photo
+        if p and p.shutter == 2:
+            self.take(e)  # the last frame shown: the scene without the panel
+        if p is None or p.hud:
+            self.hud(e)
+        if p:
+            self.panel(e)
+
+    def take(self, e):
+        """What is on the screen now (the scene target: 640x360, the HUD in it) into the saves."""
+        p = self.photo
+        p.shutter, p.flash_until = 0, time.monotonic() + FLASH
+        name = f"photo-{self.photos + 1}.png"
+        path = os.path.join(tempfile.gettempdir(), name)
+        try:
+            e.screenshot(path, scene_only=True)
+            with open(path, "rb") as f:
+                data = f.read()
+            os.remove(path)
+            ae.save.write(name, data)
+            self.photos += 1
+            self.note = f"saved {name} ({len(data) // 1024} KiB)"
+        except OSError as err:  # ENOSPC: the cart's save quota ([save] quota_kb) is full
+            self.note = f"not saved: {err.strerror or err}. X: the album, Y twice there deletes"
+        except RuntimeError as err:
+            self.note = f"photo failed: {err}"
+
+    def hud(self, e):
+        """The game's HUD: what the photo mode's L1 hides."""
         cam = e.lens
         w, h = e.scene_size
-        if self.photo_mode:
-            self.render_photo_mode(e, w, h)
-            return
         if BACKGROUNDS[self.background] == "off":
             e.hud_lens(w - 170, 30, 160, 120)
             e.hud_rect(w - 171, 29, 162, 1, WHITE); e.hud_rect(w - 171, 150, 162, 1, WHITE)
@@ -127,20 +162,21 @@ class Game:
         e.hud_text(4, h - 22, self.note, WHITE, 1, SHADOW)
         e.hud_text(4, h - 11, "Y: PHOTO MODE  B: BACKGROUND  X: ALBUM  START: CAMERA", DIM, 1, SHADOW)
 
-    def render_photo_mode(self, e, w, h):
-        """The game's own photo HUD: corner marks (in "+ HUD" photos too), and the hints, which stay out of the
-        frame the shutter takes."""
-        cam = e.lens
-        if BACKGROUNDS[self.background] == "off":
-            e.hud_lens(20, 20, w - 40, h - 40)
-        for x, y, dx, dy in ((12, 12, 1, 1), (w - 13, 12, -1, 1), (12, h - 13, 1, -1), (w - 13, h - 13, -1, -1)):
-            e.hud_rect(min(x, x + dx * 24), y, 24, 1, WHITE)
-            e.hud_rect(x, min(y, y + dy * 24), 1, 24, WHITE)
-        if self.shutter:
+    def panel(self, e):
+        """The photo mode's own panel: never in a photo (the frame after the shutter is drawn without it)."""
+        p = self.photo
+        w, h = e.scene_size
+        if p.shutter == 1:
+            p.shutter = 2  # this frame goes to the screen clean; the next render takes it
             return
-        e.hud_rect(44, h - 28, w - 88, 26, 0x00000090)  # between the corner marks
-        e.hud_text(50, h - 25, cam.message or self.note or "photo mode", WHITE, 1, SHADOW)
-        e.hud_text(50, h - 14, f"A: SHUTTER  Y: {PHOTO_KINDS[self.kind][0].upper()}  B: BACK", DIM, 1, SHADOW)
+        if time.monotonic() < p.flash_until:
+            e.hud_rect(0, 0, w, h, 0xFFFFFFA0)
+        on = lambda b: "SHOWN " if b else "HIDDEN"  # noqa: E731
+        x, y = w / 2 - 150, h - 72  # above the game's bottom lines
+        e.hud_rect(x, y, 300, 34, 0x000000B0)
+        e.hud_text(x + 8, y + 4, "PHOTO MODE", WHITE, 1, SHADOW)
+        e.hud_text(x + 8, y + 15, f"L1 HUD {on(p.hud)}   R1 OBJECTS {on(p.objects)}", DIM, 1, SHADOW)
+        e.hud_text(x + 8, y + 26, "A: SHUTTER   B: BACK", DIM, 1, SHADOW)
 
 
 if __name__ == "__main__":
