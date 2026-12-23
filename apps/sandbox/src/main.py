@@ -261,6 +261,7 @@ class Sandbox:
 
         self.textures(e, w)
         self.motion(e, w)
+        self.sprites(e, w)
 
         cam = w.camera
         cam.position, cam.yaw, cam.pitch, cam.fov_x, cam.far = START[0], START[1], START[2], math.radians(75), 90.0
@@ -318,6 +319,41 @@ class Sandbox:
             w.spawn(card, position=(x0 - 4.4, 0.0, -14.0), yaw=k * math.pi / 3)
         w.spawn(screen, position=(x0 - 6.6, 1.4, -14.0))
         self.labels.append(((x0 - 3.3, 3.0, -14.0), "TEXTURES: CRATE  TINT  CUTOUT  TILED  LIVE"))
+
+    def sprites(self, e, w):
+        """HD-2D sprites (docs/textures.md T3b, T3d): pixel art in the 3D world. assets/sprites.apak is one atlas built
+        by `alia assets` from pipeline/coin/*.png (pipeline/coin.py draws the coin's spin, twelve 16x16 frames, and a
+        spark). An arc of coins floats between the two rows: upright billboards (they turn to the camera, stay
+        upright), each with its own Flipbook (Node.uv_rect: one instanced draw, a frame per coin). Sparks rise from
+        them, particles as full billboards turning in the view's plane."""
+        self.coins = []
+        path = next((p for p in (os.path.join(HERE, "assets", "sprites.apak"), os.path.join(HERE, "..", "assets", "sprites.apak"))
+                     if os.path.exists(p)), None)
+        if path is None:  # run without the project's assets (the sandbox's file on its own)
+            self.labels.append(((0.0, 1.9, -8.0), "SPRITES: NO ASSETS/SPRITES.APAK (ALIA ASSETS)"))
+            return
+        M, T = ae.Material, ae.ColorSource.TEXTURE
+        tex = e.load_assets(path).textures["sprites"]
+        cutout = dict(shading=ae.Shading.UNLIT, color=T, texture=tex, alpha_mode=ae.AlphaMode.CUTOUT)
+        coin = e.create_mesh(kit.sprite(1.0, 1.0, e.create_material(M(**cutout)), pivot=(0.5, 0.5)))
+        spark = e.create_mesh(kit.sprite(1.0, 1.0, e.create_material(M(**cutout, uv_rect=tex.regions["spark"])),
+                                         pivot=(0.5, 0.5)))
+        sparks = e.particles(spark, lifetime=(0.6, 1.2), speed=(0.1, 0.4), velocity=(0, 0.5, 0), size=(0.15, 0.25),
+                             rotation=(0, 6.3), spin=(-2, 2), gravity=0.0, shape="sphere", radius=0.45,
+                             size_over_life=[(0.0, 0.3), (0.3, 1.0), (1.0, 0.0)], billboard="full", max_particles=80)
+        spin = kit.frames(tex.regions, "coin")
+        for k in range(7):
+            x = 4.5 - 1.5 * k
+            node = w.spawn(coin, position=(x, 0.9, -8.0), billboard="upright")
+            w.spawn_emitter(sparks, parent=node, rate=2.5, seed=3 + k)
+            self.coins.append((node, kit.Flipbook(spin, fps=12, offset=k), x))
+        self.labels.append(((0.0, 1.9, -8.0), "SPRITES: ATLAS  BILLBOARD  FLIPBOOK"))
+
+    def update_sprites(self, dt):
+        for k, (node, book, x) in enumerate(self.coins):
+            book.update(dt)
+            book.apply(node)
+            node.position = (x, 0.9 + 0.25 * math.sin(self.t * 2.0 + k * 0.7), -8.0)
 
     def motion(self, e, w):
         """The motion sensors (e.motion, docs/api.md §7) with alia_kit's Tilt and GyroAim: a tray left of the walker
@@ -397,6 +433,7 @@ class Sandbox:
         up = (1 if i.held & ae.R1 else 0) - (1 if i.held & ae.L1 else 0)
         self.fly.update((dead(i.lx), dead(i.ly)), (dead(i.rx), dead(i.ry)), up, dt, floor=0.3)  # alia_kit
         self.update_motion(e, dt)
+        self.update_sprites(dt)
         # Exhibits turn, the fading cube breathes, the hierarchy spins: all world nodes, interpolated.
         for node, speed in self.spinning:
             node.yaw = self.t * speed

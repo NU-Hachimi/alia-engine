@@ -4,3 +4,8 @@ name = "sandbox"
 
 [engine]
 version = ">=0.1, <1"
+
+# The sprites exhibit: a pixel-art coin's spin (pipeline/coin.py draws the frames) as one atlas (docs/textures.md T3b)
+[[assets.pack]]
+out = "assets/sprites.apak"
+atlas = { sprites = ["pipeline/coin/*.png"] }
