@@ -15,7 +15,8 @@ to show both paths side by side.
 
 Controls (the gamepad; on the PC the keyboard in the platform's layout, docs/api.md §1):
     left stick     move            right stick    look
-    L1, R1         down, up        L3             back to the start
+    L1, R1         down, up        L3             back to the start (and the tilt tray level)
+    R3             gyro aiming on / off (turn the machine to look; the motion sensors, docs/api.md §7)
     X (north)      distance fog    Y (west)       ground fog
     A (east)       sun turns       B (south)      help on / off
     START          next palette    SELECT         red overlay (damage flash)
@@ -259,6 +260,7 @@ class Sandbox:
         self.labels.append(((6.0, 3.1, -14.0), "RIG + EVENTS + IK"))
 
         self.textures(e, w)
+        self.motion(e, w)
 
         cam = w.camera
         cam.position, cam.yaw, cam.pitch, cam.fov_x, cam.far = START[0], START[1], START[2], math.radians(75), 90.0
@@ -317,6 +319,51 @@ class Sandbox:
         w.spawn(screen, position=(x0 - 6.6, 1.4, -14.0))
         self.labels.append(((x0 - 3.3, 3.0, -14.0), "TEXTURES: CRATE  TINT  CUTOUT  TILED  LIVE"))
 
+    def motion(self, e, w):
+        """The motion sensors (e.motion, docs/api.md §7) with alia_kit's Tilt and GyroAim: a tray left of the walker
+        tilts the way the machine is held (from the pose at the start, or L3) and a ball rolls on it; R3 turns gyro
+        aiming on the free camera on and off. Without sensors (a PC, headless) the tray stays level."""
+        e.motion.enabled = True
+        self.tilt = kit.Tilt(max_angle=0.35)
+        self.gyro = kit.GyroAim(sensitivity=1.0)
+        self.gyro_on = True
+        self.tray = w.spawn(e.create_mesh(box(3.0, 0.12, 3.0, LIGHT)), position=(13.0, 1.0, -14.0))
+        rim = e.create_mesh(box(3.0, 0.3, 0.12, DARK))
+        for k in range(4):  # the rim, so the ball has something to bounce off
+            a = k * math.pi / 2
+            w.spawn(rim, parent=self.tray, position=(1.5 * math.sin(a), 0.15, 1.5 * math.cos(a)), yaw=a)
+        bp, bi = sphere(6, 8)
+        ball = e.create_mesh(mesh(bp, bi, tri_palette=[RED] * (len(bi) // 3)))
+        self.marble = w.spawn(ball, parent=self.tray, position=(0.0, 0.27, 0.0), scale=0.2)
+        self.marble_p, self.marble_v = [0.0, 0.0], [0.0, 0.0]  # on the tray: x, z
+        self.labels.append(((13.0, 2.6, -14.0), "TILT TRAY (MOTION)"))
+
+    def update_motion(self, e, dt):
+        m = e.motion
+        self.tilt.update(m)
+        if e.input.pressed & ae.R3:
+            self.gyro_on = not self.gyro_on
+        if e.input.pressed & ae.L3:
+            self.tilt.recenter()
+            self.marble_p, self.marble_v = [0.0, 0.0], [0.0, 0.0]
+        if self.gyro_on:
+            dyaw, dpitch = self.gyro.update(m, up=self.tilt.up)
+            cam = self.cam
+            cam.yaw = kit.wrap_angle(cam.yaw + dyaw)
+            cam.pitch = kit.clamp(cam.pitch + dpitch, -1.3, 1.3)
+        # The tray copies the tilt: the machine's right side is screen-right (-X here), its far edge +Z; an object's
+        # +pitch lowers its +Z end, +roll its -X side. Gravity in the tray's frame rolls the ball (5/7 g: rolling).
+        p, r = self.tilt.pitch, self.tilt.roll
+        self.tray.set_rotation(0.0, p, r)
+        acc = (-math.cos(p) * math.sin(r) * 9.8 * 5 / 7, math.sin(p) * 9.8 * 5 / 7)
+        for k in range(2):
+            v = (self.marble_v[k] + acc[k] * dt) * (1 - 0.6 * dt)
+            x = self.marble_p[k] + v * dt
+            if abs(x) > 1.3:  # the rim: bounce
+                x, v = math.copysign(1.3, x), -v * 0.5
+            self.marble_p[k], self.marble_v[k] = x, v
+        self.marble.position = (self.marble_p[0], 0.27, self.marble_p[1])
+
     def apply_look(self):
         name, colors = PALETTES[self.palette]
         self.e.set_palette(bytes(c for rgb in colors for c in rgb))
@@ -349,6 +396,7 @@ class Sandbox:
         dead = lambda v: 0.0 if abs(v) < 0.15 else v  # noqa: E731
         up = (1 if i.held & ae.R1 else 0) - (1 if i.held & ae.L1 else 0)
         self.fly.update((dead(i.lx), dead(i.ly)), (dead(i.rx), dead(i.ry)), up, dt, floor=0.3)  # alia_kit
+        self.update_motion(e, dt)
         # Exhibits turn, the fading cube breathes, the hierarchy spins: all world nodes, interpolated.
         for node, speed in self.spinning:
             node.yaw = self.t * speed
@@ -443,10 +491,19 @@ class Sandbox:
         on = lambda b: "ON " if b else "OFF"  # noqa: E731
         lines = [f"X FOG {on(self.fog)}   Y GROUND FOG {on(self.ground_fog)}   A SUN TURNS {on(self.sun_turns)}",
                  f"START PALETTE {PALETTES[self.palette][0]}   SELECT FLASH {on(self.flash)}   B HELP   L3 RESET",
-                 "L STICK MOVE   R STICK LOOK   L1 / R1 DOWN / UP"]
+                 "L STICK MOVE   R STICK LOOK   L1 / R1 DOWN / UP",
+                 self.motion_line(e)]
         e.hud_rect(0, h - 12 * len(lines) - 6, w, 12 * len(lines) + 6, 0x00000080)
         for k, line in enumerate(lines):
             e.hud_text(4, h - 12 * (len(lines) - k) - 1, line, DIM, 1)
+
+
+    def motion_line(self, e):
+        if not e.motion.available:
+            return "R3 GYRO AIM   NO MOTION SENSORS: THE TRAY STAYS LEVEL"
+        on = "ON " if self.gyro_on else "OFF"
+        return (f"R3 GYRO AIM {on}   TILT ROLL {math.degrees(self.tilt.roll):+5.1f}  "
+                f"PITCH {math.degrees(self.tilt.pitch):+5.1f}   L3 LEVEL")
 
 
 def main():

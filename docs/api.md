@@ -416,7 +416,8 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
   - **倾斜**看 `accel` 的方向（单位化以后），不看大小：Alia Pad 的加速度计还没有比例校准，现在的样机静止时大约读 0.92 g。陀螺零偏系统已经扣掉了（静止 1 秒自动校准）。
   - **暂停不会跳**：卡带被冻结（Home、熄屏）后积压的旧采样丢掉；传感器时钟断档超过 100 ms 的那一段不积分。
   - 引擎怎么找到设备（手柄的 phys 配对运动设备，直接读 evdev，后台线程）见 `src/platform/motion.hpp`；没有运动传感器的环境就是 `available = False`，游戏要能处理。卡带清单的 `[input] uses` 写上 `"motion"`。
-  - 测试卡带 `apps/motion/`（体感测试）：读数、水平仪、转过的角度、采样率。
+  - 测试卡带 `apps/motion/`（体感测试）：读数、水平仪、转过的角度、采样率。sandbox 里有一个跟着倾斜的托盘（球在上面滚），R3 开关自由相机的体感瞄准。
+  - 常用的两件在 `alia_kit`（§7.1）：`kit.Tilt` 是互补滤波：陀螺一个采样一个采样地转估计，加速度计慢慢拉回重力方向，晃动时少信加速度计，自己学传感器的比例（0.92 g 也行）。`kit.GyroAim` 的偏航绕重力方向，怎么拿机器都对；俯仰绕手柄的 +x。
 - **振动**（已实现）：`e.rumble(low, high, ms)` 就是 `SDL_RumbleGamepad`。**马达硬件到货之前一直不支持**（没有"只记日志"的阶段）：`SDL_RumbleGamepad` 返回不支持，`e.rumble` 返回 False，不报错，游戏照常调用就行。
 
 ### 7.1 alia_kit：游戏常用的小件
@@ -436,6 +437,9 @@ kit.Smoothed(start, rate).update(target, dt)                    # 平滑一个�
 kit.world_to_screen(e, point)                                   # HUD 像素，身后是 None
 kit.text_width(s, scale), kit.say(e, x, y, s), kit.centred(e, y, s, color, scale)
 pool = kit.Pool(make, on_get=..., on_release=...); pool.get(), pool.release(obj)
+tilt = kit.Tilt(max_angle=0.4); tilt.update(e.motion)          # 体感（§7）：倾斜，从开始的握法（或 recenter()）算起
+tilt.roll, tilt.pitch, tilt.stick, tilt.up, tilt.recenter()    # 右边低 +roll、远边低 +pitch；stick 像摇杆：右 +x、远边低 -y（向前）
+aim = kit.GyroAim(sensitivity=1.0); dyaw, dpitch = aim.update(e.motion, up=tilt.up)   # 体感瞄准：转机器就转视角
 ```
 
 现成的形状、地面和光（返回 `ae.Mesh` 的交给 `e.create_mesh`，一份网格可以 spawn 很多次）：

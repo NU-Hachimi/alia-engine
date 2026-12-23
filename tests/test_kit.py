@@ -160,4 +160,83 @@ check(all(abs(a - b) < 1e-9 for a, b in zip(kit.aim(kit.forward(yaw, pitch), cam
       and all(abs(a - b) < 1e-9 for a, b in zip(kit.right(0.0), (-1.0, 0.0, 0.0))), "forward is the inverse of aim(camera=True); right at yaw 0 is -X")
 check(kit.pal.RED == 6 and kit.pal.GRASS == 20 and kit.pal.NEAR_WHITE == 31 and kit.WHITE == 0xFFFFFFFF, "palette names, HUD colours")
 e.close()
+
+# Tilt and GyroAim (motion sensors) against a stand-in for Engine.motion: samples (t, dt, accel, gyro), turn, accel.
+class FakeMotion:
+    def __init__(self):
+        self.t, self.list = 0.0, []
+
+    def step(self, accel, gyro=(0.0, 0.0, 0.0), n=2, dt=0.01):
+        self.list = []
+        for _ in range(n):
+            self.t += dt
+            self.list.append((self.t, dt, accel, gyro))
+        self.accel = accel
+        self.turn = tuple(g * dt * n for g in gyro)
+
+    def samples(self):
+        return self.list
+
+
+G = 9.8
+mo = FakeMotion()
+tilt = kit.Tilt(max_angle=0.4, dead_zone=0.03)
+mo.step((0.0, 0.0, 0.0))
+tilt.update(mo)
+check(tilt.up is None and tilt.stick == (0.0, 0.0), "Tilt: nothing before a reading")
+mo.step((0.0, G, 0.0))
+tilt.update(mo)
+check(tilt.up == (0.0, 1.0, 0.0) and tilt.roll == 0 and tilt.pitch == 0, "Tilt: the first reading is level")
+# Right side down 0.2 rad, by the gyro (about -z: +z points at the player), the accelerometer agreeing.
+for k in range(50):
+    th = 0.2 * (k + 1) / 50
+    mo.step((-G * math.sin(th), G * math.cos(th), 0.0), gyro=(0.0, 0.0, -0.2))
+    tilt.update(mo)
+check(abs(tilt.roll - 0.2) < 0.005 and abs(tilt.pitch) < 1e-3, "Tilt: right side down is +roll, followed without lag")
+check(abs(tilt.stick[0] - (0.5 - 0.03) / 0.97) < 0.02 and abs(tilt.stick[1]) < 1e-3, "Tilt: stick x, past the dead zone")
+# Far edge down (the near edge, +z, rises): +pitch, forward on the stick.
+tilt.recenter()
+check(abs(tilt.roll) < 1e-9, "Tilt.recenter: level again")
+far = FakeMotion()
+t2 = kit.Tilt()
+far.step((0.0, G, 0.0))
+t2.update(far)
+for _ in range(300):  # no gyro: the accelerometer alone settles it (settle 0.5 s)
+    far.step((0.0, G * math.cos(0.6), G * math.sin(0.6)))
+    t2.update(far)
+check(abs(t2.pitch - 0.6) < 0.01 and t2.stick[1] < -0.99, "Tilt: far edge down is +pitch, a full stick forward")
+# Shaken: the accelerometer reads 2 g, not trusted.
+before = t2.up
+for _ in range(20):
+    far.step((0.0, 0.0, 2 * G))
+    t2.update(far)
+check(kit.distance(before, t2.up) < 1e-9, "Tilt: shaking (|a| far from 1 g) doesn't pull the estimate")
+# The sensor reads 0.92 g: still trusted (it learns its own scale).
+odd = kit.Tilt()
+om = FakeMotion()
+for _ in range(100):
+    om.step((0.0, 0.92 * G * math.cos(0.3), 0.92 * G * math.sin(0.3)))
+    odd.update(om)
+check(abs(odd.pitch) < 1e-6, "Tilt: a sensor reading 0.92 g, level at its first reading")
+
+aim = kit.GyroAim()
+flat = FakeMotion()
+flat.step((0.0, G, 0.0), gyro=(0.0, 5.0, 0.0))
+dyaw, dpitch = aim.update(flat)
+check(abs(dyaw - 0.1) < 1e-9 and dpitch == 0, "GyroAim: lying flat, turning left (about +y) is +yaw")
+upright = FakeMotion()
+upright.step((0.0, 0.0, -G), gyro=(2.5, 0.0, -5.0))  # held up, screen to the player: up is -z
+dyaw, dpitch = aim.update(upright)
+check(abs(dyaw - 0.1) < 1e-9 and abs(dpitch - 0.05) < 1e-9, "GyroAim: held up, yaw about gravity, +pitch about +x")
+check(abs(kit.GyroAim(sensitivity=2, invert_pitch=True).update(upright)[1] + 0.1) < 1e-9, "GyroAim: sensitivity, invert")
+shaky = FakeMotion()
+shaky.step((0.0, G, 0.0), gyro=(0.0, 0.01, 0.0))
+check(kit.GyroAim(smallest=0.02).update(shaky) == (0.0, 0.0), "GyroAim: turns slower than `smallest` are ignored")
+e = ae.Engine(headless=True)
+mo2 = e.motion
+mo2.enabled = True
+mo2.feed((0.0, G, 0.0), (0.0, 1.0, 0.0), 0.01)
+check(abs(kit.GyroAim().update(mo2)[0] - 0.01) < 1e-6, "GyroAim: on the engine's motion (fed)")
+e.close()
+
 sys.exit(1 if failures else 0)

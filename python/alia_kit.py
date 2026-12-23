@@ -13,7 +13,7 @@ and Megalith each wrote for themselves before.
 import math
 from array import array
 
-__all__ = ["FollowCamera", "FlyCamera", "FirstPersonCamera", "stick_to_world", "GroundMover", "Smoothed", "Gaze",
+__all__ = ["FollowCamera", "FlyCamera", "FirstPersonCamera", "stick_to_world", "Tilt", "GyroAim", "GroundMover", "Smoothed", "Gaze",
            "world_to_screen", "text_width", "say", "centred", "Pool",
            "box", "sphere", "cylinder", "plane", "hills", "Terrain", "environment", "ENVIRONMENTS",
            "wrap_angle", "angle_between", "turn_towards", "aim", "yaw_to", "forward", "right",
@@ -282,6 +282,108 @@ def stick_to_world(stick, yaw):
     x, y = stick
     f, r = _forward(yaw), _right(yaw)
     return (f[0] * -y + r[0] * x, f[2] * -y + r[2] * x)
+
+
+# ---- motion sensors: tilt and gyro aiming (Engine.motion) ----------------------------------------------------
+
+class Tilt:
+    """Which way is up, from the motion sensors, and how far the machine is tilted from the way the player holds it.
+
+    A complementary filter: the gyro turns the estimate sample by sample (smooth, no lag), the accelerometer pulls it
+    slowly back to gravity (no drift; trusted less while the machine is shaken). Angles are measured from a neutral
+    pose: the first reading, or recenter(). Axes are the gamepad's (Engine.motion): +x right, +y out of the screen,
+    +z towards the player.
+
+        tilt = kit.Tilt(max_angle=0.4)          # 0.4 rad of tilt is a full stick
+        tilt.update(e.motion)                    # each fixed_update
+        tilt.roll, tilt.pitch                    # rad: right side down +, far edge down +
+        tilt.stick                               # (x, y) -1..1 like a stick: right +x, far edge down -y (forward)
+        tilt.recenter()                          # the way it's held now is level
+    """
+
+    def __init__(self, max_angle=0.4, dead_zone=0.03, settle=0.5):
+        self.max_angle, self.dead_zone, self.settle = max_angle, dead_zone, settle
+        self.up = None        # unit vector, the gamepad's frame; None until the first sample
+        self._neutral = None  # (up, right, near) of the neutral pose
+        self._g = None        # |accel| at rest, learnt (the sensor's scale may be off: about 0.92 g)
+        self.roll = self.pitch = 0.0
+        self.stick = (0.0, 0.0)
+
+    def recenter(self):
+        """The pose now is level (no up yet: the next reading is)."""
+        self._neutral = None
+        self.roll = self.pitch = 0.0
+        self.stick = (0.0, 0.0)
+        if self.up is not None:
+            self._set_neutral()
+
+    def _set_neutral(self):
+        u = self.up
+        r = sub((1.0, 0.0, 0.0), scale(u, u[0]))  # the gamepad's right, made level
+        if length(r) < 0.2:  # held on its side: build it from the near edge instead
+            n = normalize(sub((0.0, 0.0, 1.0), scale(u, u[2])))
+            r = cross(u, n)
+        r = normalize(r)
+        self._neutral = (u, r, cross(r, u))  # near: towards the player, level
+
+    def update(self, motion):
+        """Feed this step's samples (Engine.motion, or anything with samples() like it)."""
+        for _t, dt, a, g in motion.samples():
+            n = length(a)
+            if n < 1e-6:
+                continue
+            if self.up is None:
+                self.up, self._g = scale(a, 1.0 / n), n
+            else:
+                # The world's up seen from a turning gamepad turns the other way: du = -w x u.
+                self.up = normalize(sub(self.up, scale(cross(g, self.up), dt)), self.up)
+                trust = clamp(1.0 - abs(n / self._g - 1.0) / 0.2)  # shaken: less weight on the accelerometer
+                if trust > 0.9:
+                    self._g += (n - self._g) * min(1.0, dt / 2.0)
+                k = (1.0 - math.exp(-dt / self.settle)) * trust if dt > 0 else 0.0
+                self.up = normalize(lerp3(self.up, scale(a, 1.0 / n), k), self.up)
+            if self._neutral is None:
+                self._set_neutral()
+        if self.up is None:
+            return
+        _, r, near = self._neutral
+        self.roll = math.asin(clamp(-dot(self.up, r), -1.0, 1.0))
+        self.pitch = math.asin(clamp(dot(self.up, near), -1.0, 1.0))
+        x, y = self.roll / self.max_angle, -self.pitch / self.max_angle
+        m = math.hypot(x, y)
+        if m <= self.dead_zone:
+            self.stick = (0.0, 0.0)
+        else:
+            k = min(1.0, (m - self.dead_zone) / (1.0 - self.dead_zone)) / m
+            self.stick = (x * k, y * k)
+
+
+class GyroAim:
+    """Gyro aiming: turning the machine turns the view, the way you'd point a camera. Adds to yaw and pitch each
+    step from Engine.motion.turn, so it doesn't depend on the frame rate. Yaw is the turn about the world's up
+    (gravity), so it works however the machine is held; pitch is the turn about the gamepad's right.
+
+        aim = kit.GyroAim(sensitivity=1.5)
+        dyaw, dpitch = aim.update(e.motion)      # rad; yaw + to the left, pitch + up (as the kit's cameras)
+        cam.yaw += dyaw; cam.pitch += dpitch      # with a stick for the big turns
+    """
+
+    def __init__(self, sensitivity=1.0, invert_pitch=False, smallest=0.0):
+        self.sensitivity, self.invert_pitch = sensitivity, invert_pitch
+        self.smallest = smallest  # rad/s below which turns are ignored (a shaky hand); 0: off
+
+    def update(self, motion, up=None):
+        """up: the world's up in the gamepad's frame (a Tilt's), else this step's accelerometer."""
+        t = motion.turn
+        u = up or normalize(motion.accel, (0.0, 1.0, 0.0))
+        dyaw, dpitch = dot(t, u), t[0]  # about up: + turns left; about +x: the screen faces down, the view goes up
+        if self.smallest > 0:
+            samples = motion.samples()
+            dt = sum(s[1] for s in samples)
+            if dt > 0 and math.hypot(dyaw, dpitch) / dt < self.smallest:
+                return 0.0, 0.0
+        k = self.sensitivity
+        return dyaw * k, dpitch * k * (-1.0 if self.invert_pitch else 1.0)
 
 
 # ---- a character controller ------------------------------------------------------------------------------------
