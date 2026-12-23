@@ -164,6 +164,11 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
     （什么都不加），不朝雾色（加雾色会让远处的光晕变成一团亮雾）。软边圆是素材：`kit.glow_texture(e)` 在代码里生成一张白点
     （中心不透明、边上透明，线性过滤、mipmap），颜色来自 tint。软边的图用 `BLEND` 要排序、用 `CUTOUT` 就没了软边，所以光晕要配 `ADD`；
     像素画的精灵（硬币）用 `CUTOUT`，两样都不要。沙盒：PARTICLES 旁边的 BILLBOARD + ADD 喷泉（球形网格粒子 48 个三角形，这里 2 个）。
+  - **挂在灯上的光晕**（2026-12-23，用户在板上看到灯被切成白黄两半）：光晕的公告板穿过灯的中心，灯在它平面后面的部分被
+    加亮、前面的部分没有，分界是一条直线。先试过把贴片沿视线轴往前挪（`kit.sprite(forward=)`），灯在画面边上时光晕就偏到外面去
+    （沿视线轴挪不在灯到眼睛的那条线上）。最后做成材质的 `depth_offset`：顶点着色器里每个顶点沿它到眼睛的连线往前挪，画面上的
+    位置不变，只有深度测试看到它更近；也在资源包里。纹理材质的颜色是纹理 × 实例的 `tint`，`palette_index` 不起作用，光晕的颜色给
+    `tint`。测试：`tests/test_billboards.py`（方块里的贴片挪到前面、画面边上的像素不变、资源包）。
   - 沙盒的 SPRITES 一排：`pipeline/coin.py` 画 16×16 的硬币转一圈（12 帧）和火花，`alia assets` 拼成 `assets/sprites.apak`。
     测试：`tests/test_billboards.py`（各个 yaw 下的方向、往下看时两种的区别、spin、缩放、单个和 instanced 的 `uv_rect`、粒子）。
 

@@ -25,6 +25,9 @@ with tempfile.TemporaryDirectory() as tmp:
     alia.cmd_new(root)
     check(all((root / p).exists() for p in ("alia.toml", "cart/cart.toml", "src/main.py", "tests/test_game.py",
                                             "assets", "plugins", "tools", "pipeline", "pyrightconfig.json")), "new: the recommended layout, an editor config")
+    major, minor = alia.VERSION.split(".")[:2]
+    check(f'version = ">={major}.{minor}, <{major}.{int(minor) + 1}"' in (root / "alia.toml").read_text(),
+          "new: the engine range stops before the next minor (which may change the API)")
     project = alia.Project.find(root / "src")
     check(project.root == root and project.name == "hello", "the project is found from inside it")
     content = alia.lay_out(project, project.build / "dev", link=True)

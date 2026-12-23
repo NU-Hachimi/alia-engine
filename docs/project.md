@@ -34,7 +34,7 @@ name = "megalith"          # 卡带文件名（build/<name>.acart）；默认是
 art = "tools/cart_art.py"  # 可选：打卡带前运行，参数是卡带目录（画图标、封面、截图）
 
 [engine]
-version = ">=0.2, <1"      # 支持的引擎版本，写法同插件（docs/plugins.md）
+version = ">=0.3.2, <0.4"  # 支持的引擎版本，写法同插件（docs/plugins.md）；上限写到下一个小版本（见下面"引擎版本"）
 plugins = ["tween"]        # 引擎自带的插件写名字；项目的插件写 plugins/ 下的目录名（或者相对路径）
 ```
 
@@ -55,6 +55,10 @@ alia engine [pc|board]     # 只编译引擎模块（run、test、cart 需要时
 alia plugin check DIR      # 检查插件的 plugin.toml
 ```
 
+- **引擎版本**：游戏留在做它时用的引擎版本上，升不升由游戏自己决定（卡带里带着自己的引擎，系统镜像里没有引擎，所以不同的
+  游戏可以用不同的版本）。小版本（0.3 → 0.4）可能改接口，所以范围的上限写到下一个小版本（`<0.4`）。要锁住版本，用那个版本
+  已发布的 wheel 里的 `alia`，不要用引擎源码：源码的版本号到发布时才改，可能已经含有下一个版本的改动。Megalith 就是这样留在
+  0.3.2 上的（2026-12-23）。
 - **引擎从哪来**：用 pip 装的 `alia`（`docs/getting-started.md`）用同版本编好的引擎，第一次用时从 GitHub release 下载到 `~/.cache/alia-engine/<版本>/`，不编译；从引擎源码运行的 `alia`（`tools/alia.py`）用那份源码编译，结果在源码的 `build/`（PC）和 `build-board/`（板子，交叉编译要板子的 sysroot：`ALIA_SYSROOT`），所有项目共用。`alia --version` 说是哪一种。
 - **在哪里运行**：游戏、测试、工具和卡带美术的脚本都在 Alia Pad 的运行时镜像里（Docker），用掌机的 Python 3.13 和库，引擎是电脑的架构；电脑自己的 Python 只用来运行 `alia`。`test`、`exec` 和美术脚本把项目目录挂载成 `/work`（可写，是当前目录），所以给它们的路径要在项目里（比如 `/work/build/shot.png`）。
 - **卡带的内容**（`alia cart`）：

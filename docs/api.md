@@ -159,7 +159,7 @@ box = e.create_mesh(kit.textured_box(1, 1, 1, crate))                 # 网格�
 | `color` | `PALETTE`（默认）/ `VERTEX` / `TEXTURE` | 网格的每三角形调色板索引 / 每顶点 RGB / `texture`（网格要有 `uv`；实例的 `tint` 乘在纹理上；main 上新加的，`docs/textures.md`） |
 | `uv_rect` | `(u0, v0, u1, v1)`，默认 `(0, 0, 1, 1)` | 网格的 uv 落在纹理的哪一块（精灵表的一帧）；`update_material` 换帧（main 上新加的） |
 | `texture` | `Texture` 或 None | `TEXTURE` 用的纹理（`e.load_texture`、`e.create_texture`、`e.lens.texture`）；None、还没加载好或已经 destroy：品红色（"缺纹理"的颜色，一眼看得出）；相机画面还没有时：黑色 |
-| `palette_index` | `None`（默认）/ 0–31 | 0–31：整段都用这个颜色（不需要网格的 `tri_palette`；0 是黑色）；`None`：网格自己的颜色（main 上改的：以前用 0 表示"网格自己的"） |
+| `palette_index` | `None`（默认）/ 0–31 | 0–31：整段都用这个颜色（不需要网格的 `tri_palette`；0 是黑色）；`None`：网格自己的颜色（main 上改的：以前用 0 表示"网格自己的"）。纹理材质不用它：颜色是纹理 × 实例的 `tint` |
 | `light` | `SUN`（默认）/ `CHARACTER` | 用哪盏灯 |
 | `ambient`、`diffuse` | 0..1，负数 = 用灯的默认值 | |
 | `emissive` | 0..1 | 从受光的颜色混向不受光的颜色（发光的符文、火花）；1 等于不打光 |
@@ -261,7 +261,7 @@ e.draw(coin, model, billboard="full", spin=a, uv_rect=tex.regions["spark"])   # 
 - **`uv_rect`**：这个物体在纹理材质的纹理里用哪一块，`(u0, v0, u1, v1)`，左上角原点，和材质的 `uv_rect` 一样；`None`（默认）用材质的。
   换帧不用 `update_material`，同一个网格的物体各放各帧仍然是一次 instanced draw。只对纹理材质起作用。
 - **粒子**：`e.particles(..., billboard="full")`（§6），每个粒子按自己的旋转转。
-- **光晕**：`kit.glow_texture(e)` 是一张软边的白点（线性过滤、mipmap），配 `alpha_mode=ADD` 的材质和 `kit.sprite`；颜色用 `tint`（粒子的 `tint_over_life`）。
+- **光晕**：`kit.glow_texture(e)` 是一张软边的白点（线性过滤、mipmap），配 `alpha_mode=ADD` 的材质和 `kit.sprite`；颜色用 `tint`（粒子的 `tint_over_life`）。挂在灯上的光晕给材质一个比灯的半径大一点的 `depth_offset`（§2），灯就不会把它切成两半。
 
 ## 4. 动画
 

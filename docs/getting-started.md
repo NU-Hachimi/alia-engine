@@ -62,7 +62,7 @@ alia logs                 # 看它的输出；alia stop 停掉
 
 ## 4. 引擎的版本
 
-`alia` 和它用的引擎是同一个版本（`alia --version`）。Python 的版本跟着 Alia Pad 的平台走：平台 1.x 是 3.13，以后换了 Python 平台会升到 2.0。换版本就装另一个版本的 wheel（`pip install` 那个版本的 URL），`alia setup` 再下载对应的引擎。项目的 `alia.toml` 写它支持哪些版本（`[engine] version = ">=0.2, <1"`），不对时 `alia` 会直接说。每个版本改了什么在 GitHub 的 Releases 页面。
+`alia` 和它用的引擎是同一个版本（`alia --version`）。Python 的版本跟着 Alia Pad 的平台走：平台 1.x 是 3.13，以后换了 Python 平台会升到 2.0。换版本就装另一个版本的 wheel（`pip install` 那个版本的 URL），`alia setup` 再下载对应的引擎。项目的 `alia.toml` 写它支持哪些版本（`[engine] version = ">=0.3, <0.4"`：小版本可能改接口，上限写到下一个小版本，`docs/project.md`），不对时 `alia` 会直接说。每个版本改了什么在 GitHub 的 Releases 页面。
 
 ## 5. 改引擎、写原生代码的人
 

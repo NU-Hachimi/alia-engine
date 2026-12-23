@@ -424,6 +424,12 @@ def write_editor_config(root):
     print(f"made {path}")
 
 
+def _next_minor(version):
+    """0.3.2 -> 0.4: the upper bound a new project's engine range gets (a minor may change the API)."""
+    major, minor = version.split(".")[:2]
+    return f"{major}.{int(minor) + 1}"
+
+
 def cmd_new(target):
     target = Path(target)
     if target.exists() and any(target.iterdir()):
@@ -436,7 +442,7 @@ def cmd_new(target):
 name = "{name}"
 
 [engine]
-version = ">={VERSION.rsplit(".", 1)[0]}, <1"
+version = ">={VERSION.rsplit(".", 1)[0]}, <{_next_minor(VERSION)}"   # a minor may change the API (docs/project.md)
 plugins = []        # e.g. ["tween"]: alia-engine's plugins by name, or a directory under plugins/
 ''',
         "cart/cart.toml": f'''[cart]
