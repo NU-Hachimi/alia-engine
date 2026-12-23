@@ -427,7 +427,7 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
   ae.localized({"en": "PRESS START", "zh": "按开始"})   # 直接取文字
   ```
   - `ALIA_LANG` 是启动时读的：游戏运行时用户改了语言，下次启动才生效（Alia Pad 的卡带文档）。卡带的标题和简介的翻译写在 `cart.toml` 的 `[locale.<标签>]` 里，系统自己挑，游戏不用管；引擎读清单时也按同样的规则挑窗口标题（`Manifest::title_for`，旧写法 `title_zh` 算 `[locale.zh]`）。引擎自己的卡带（sandbox、E0）用的是 `[locale.zh]`。
-- **画面输出**：卡带的窗口和屏幕的规格也是平台的（SDK 的 `alia.runtime.display()`：卡带得到的窗口、面板的方向和旋转、刷新率）。现在引擎用合成器给的窗口尺寸就够了；屏幕到货后（E3b）的旋转和 direct scanout 照它做。游戏的渲染分辨率仍然是 `cart.toml` 的 `[display] render`，引擎缩放到输出。
+- **画面输出**：卡带的窗口和屏幕的规格也是平台的（SDK 的 `alia.runtime.display()`：卡带得到的窗口、面板的方向和旋转、刷新率）。现在引擎用合成器给的窗口尺寸就够了：屏幕已经接上（720×1280 竖屏，约 66 Hz），sway 把它转成 1280×720 的横屏窗口给卡带；引擎自己按面板方向输出、让 sway direct scanout 以后再照它做（E3b 剩下的一步）。游戏的渲染分辨率仍然是 `cart.toml` 的 `[display] render`，引擎缩放到输出。
 - **体感**（main 上新加的，2026-12-22；和系统侧约定的接口见 Alia Pad 的卡带文档"运动传感器"）：手柄的加速度计和陀螺仪。
   ```python
   m = e.motion
