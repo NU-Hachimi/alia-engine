@@ -163,6 +163,10 @@ bool Pack::read_material(const Entry& e, MaterialData* out, std::string* error) 
     m.double_sided = flags & 1;
     m.fog = flags & 2;
     m.ground_fog = flags & 4;
+    // a stored 0 is black only with flags bit 3; without it (every pack from before 2026-12-23, and "none" from
+    // the writer since, so older engines read it the same) 0 is "the mesh's own colours"
+    if (m.palette_index == 0 && !(flags & 8)) m.palette_index = 0xFF;
+    else if (m.palette_index > 31) return fail(error, e.name + ": palette index 0..31");
     if (r.at < r.n) {  // added for textures (T3); packs from before end here
         m.texture = r.str(r.u16());
         for (float& v : m.uv_rect) v = r.f32();

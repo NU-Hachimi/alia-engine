@@ -30,6 +30,10 @@ enum class Light : uint8_t {
     Material = 3,  // as an instance override: the material's own light (the default)
 };
 
+// "No palette colour": a material's palette_index or an instance's tint that keeps the mesh's own colours. Every
+// palette index 0..31 is a colour (0 is black), so this is outside them (Python: None).
+constexpr uint8_t kMeshColours = 0xFF;
+
 // The handheld shading model (docs/api.md §2), not PBR. shading, color and palette_index are
 // baked into a mesh's vertices when the mesh is built; the rest is read at every draw, so
 // update_material() changes them for meshes that already exist.
@@ -42,7 +46,7 @@ enum class AlphaMode : uint8_t { Opaque, Blend, Cutout, Add };
 struct Material {
     Shading shading = Shading::Flat;
     ColorSource color = ColorSource::Palette;
-    uint8_t palette_index = 0;  // non-zero: the whole part in this colour (else the mesh's per-triangle indices)
+    uint8_t palette_index = kMeshColours;  // 0..31: the whole part in this colour; kMeshColours: the mesh's own
     Light light = Light::Sun;   // Sun or Character
     float ambient = -1, diffuse = -1;  // negative: the light's own values
     float emissive = 0;         // 0..1: blend from lit towards the unlit colour
@@ -95,7 +99,7 @@ void face_camera(Billboard mode, float spin, const std::array<float, 3>& forward
 struct Instance {
     uint32_t mesh = 0;
     std::array<float, 12> model{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};  // row-major 3x4: p' = R p + t
-    uint8_t tint = 0;        // palette index replacing the palette colours; 0 keeps them
+    uint8_t tint = kMeshColours;  // palette index 0..31 replacing the palette colours; kMeshColours keeps them
     Light light = Light::Material;
     bool ground_fog = true;  // false: never sinks into the ground fog (hit flashes), whatever the material says
     float fade = 0;          // 0..1 towards the fog colour; 1 is exactly the fog colour

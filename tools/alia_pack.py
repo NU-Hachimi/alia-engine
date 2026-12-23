@@ -127,16 +127,17 @@ class PackWriter:
         # the regions come after the image: an engine from before them reads the texture and ignores them
         self.entries.append((TEXTURE, name, _TEXTURE.pack(*size, fmt, flags, 0, len(data)) + data + table))
 
-    def add_material(self, name, shading="flat", color="palette", palette_index=0, light="sun", ambient=-1.0,
+    def add_material(self, name, shading="flat", color="palette", palette_index=None, light="sun", ambient=-1.0,
                      diffuse=-1.0, emissive=0.0, alpha_mode="opaque", opacity=1.0, double_sided=False, fog=True,
                      ground_fog=True, texture="", uv_rect=(0.0, 0.0, 1.0, 1.0)):
         """A material (docs/api.md §2); meshes in the same pack name it in their submeshes. color='texture':
-        `texture` names a texture of the same pack (add_texture), uv_rect the part of it the mesh's uv cover."""
+        `texture` names a texture of the same pack (add_texture), uv_rect the part of it the mesh's uv cover.
+        palette_index: 0..31 the whole mesh in that colour (0 black), None the mesh's own colours."""
         try:
-            fields = (SHADING[shading], COLOR[color], int(palette_index), LIGHT[light])
+            fields = (SHADING[shading], COLOR[color], 0 if palette_index is None else int(palette_index), LIGHT[light])
         except KeyError as error:
             raise PackError(f"{name}: unknown value {error}") from None
-        if not 0 <= palette_index < 32 or not 0 <= emissive <= 1 or not 0 <= opacity <= 1 or alpha_mode not in ALPHA:
+        if not (palette_index is None or 0 <= palette_index < 32) or not 0 <= emissive <= 1 or not 0 <= opacity <= 1 or alpha_mode not in ALPHA:
             raise PackError(f"{name}: palette_index 0..31, emissive and opacity 0..1, alpha_mode opaque, blend or cutout")
         if texture and color != "texture":
             raise PackError(f"{name}: texture= needs color='texture'")
@@ -145,6 +146,8 @@ class PackWriter:
         if any(n == name and t == MATERIAL for t, n, _ in self.entries):
             raise PackError(f"{name}: duplicate material")
         flags = (1 if double_sided else 0) | (2 if fog else 0) | (4 if ground_fog else 0)
+        if palette_index == 0:
+            flags |= 8  # 0 is black (without the bit a stored 0 is "none", as in packs from before it)
         raw = texture.encode()
         # the texture name and uv_rect come after the first version's fields: older engines stop before them
         self.entries.append((MATERIAL, name, _MATERIAL.pack(*fields, ambient, diffuse, emissive, ALPHA[alpha_mode],

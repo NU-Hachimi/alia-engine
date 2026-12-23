@@ -413,6 +413,14 @@ bool repeat_wrap(const std::string& w) {
     return w == "repeat";
 }
 
+// A palette colour from Python (a material's palette_index, a tint): 0..31, or None for the mesh's own colours.
+uint8_t colour_of(std::optional<int> v, const char* what) {
+    if (!v) return render::kMeshColours;
+    if (*v < 0 || *v > 31) throw nb::value_error((std::string(what) + ": a palette index 0..31, or None").c_str());
+    return uint8_t(*v);
+}
+nb::object colour_out(uint8_t v) { return v == render::kMeshColours ? nb::none() : nb::object(nb::int_(v)); }
+
 // A material's texture: a Texture, its id, or None (0: magenta, "missing").
 uint32_t texture_id(nb::handle t) {
     if (t.is_none()) return 0;
@@ -500,22 +508,24 @@ NB_MODULE(alia_engine, m) {
                                  "baked into a mesh when it is built; the rest applies at every draw.")
         .def(
             "__init__",
-            [](render::Material* self, render::Shading shading, render::ColorSource color, uint8_t palette_index,
+            [](render::Material* self, render::Shading shading, render::ColorSource color, std::optional<int> palette_index,
                render::Light light, float ambient, float diffuse, float emissive, render::AlphaMode alpha_mode,
                float opacity, bool double_sided, bool fog, bool ground_fog, nb::handle texture,
                std::array<float, 4> uv_rect) {
-                new (self) render::Material{shading, color,      palette_index, light,        ambient, diffuse,
+                new (self) render::Material{shading, color,      colour_of(palette_index, "palette_index"), light,        ambient, diffuse,
                                             emissive, alpha_mode, opacity,      double_sided, fog,     ground_fog,
                                             texture_id(texture), uv_rect};
             },
-            "shading"_a = render::Shading::Flat, "color"_a = render::ColorSource::Palette, "palette_index"_a = 0,
+            "shading"_a = render::Shading::Flat, "color"_a = render::ColorSource::Palette, "palette_index"_a = nb::none(),
             "light"_a = render::Light::Sun, "ambient"_a = -1.0f, "diffuse"_a = -1.0f, "emissive"_a = 0.0f,
             "alpha_mode"_a = render::AlphaMode::Opaque, "opacity"_a = 1.0f, "double_sided"_a = false, "fog"_a = true,
             "ground_fog"_a = true, "texture"_a = nb::none(),
             "uv_rect"_a = std::array<float, 4>{0, 0, 1, 1})
         .def_rw("shading", &render::Material::shading)
         .def_rw("color", &render::Material::color)
-        .def_rw("palette_index", &render::Material::palette_index)
+        .def_prop_rw("palette_index", [](render::Material& m) { return colour_out(m.palette_index); },
+                     [](render::Material& m, std::optional<int> v) { m.palette_index = colour_of(v, "palette_index"); },
+                     "0..31: the whole part in this colour (0 is black); None: the mesh's own colours.")
         .def_rw("light", &render::Material::light)
         .def_rw("ambient", &render::Material::ambient)
         .def_rw("diffuse", &render::Material::diffuse)
@@ -732,7 +742,9 @@ NB_MODULE(alia_engine, m) {
                      [](PyNode& n, nb::object v) { n.t().scale = vec3_of(v, "scale"); }, "A number or (x, y, z).")
         .def_prop_rw("mesh", [](PyNode& n) { return n.r().mesh; }, [](PyNode& n, uint32_t v) { n.r().mesh = v; })
         .def_prop_rw("visible", [](PyNode& n) { return n.r().visible; }, [](PyNode& n, bool v) { n.r().visible = v; })
-        .def_prop_rw("tint", [](PyNode& n) { return n.r().tint; }, [](PyNode& n, uint8_t v) { n.r().tint = v; })
+        .def_prop_rw("tint", [](PyNode& n) { return colour_out(n.r().tint); },
+                     [](PyNode& n, std::optional<int> v) { n.r().tint = colour_of(v, "tint"); },
+                     "A palette index (0..31) replacing the mesh's palette colours; None keeps them.")
         .def_prop_rw("fade", [](PyNode& n) { return n.r().fade; }, [](PyNode& n, float v) { n.r().fade = v; })
         .def_prop_rw("light", [](PyNode& n) { return n.r().light; }, [](PyNode& n, render::Light v) { n.r().light = v; })
         .def_prop_rw("ground_fog", [](PyNode& n) { return n.r().ground_fog; },
@@ -805,21 +817,25 @@ NB_MODULE(alia_engine, m) {
              "it doesn't slide there).")
         .def(
             "set_subtree",
-            [](PyNode& n, std::optional<uint8_t> tint, std::optional<float> fade, std::optional<render::Light> light,
+            [](PyNode& n, nb::object tint, std::optional<float> fade, std::optional<render::Light> light,
                std::optional<bool> visible, std::optional<bool> ground_fog) {
                 world::World& w = n.w();
+                const bool set_tint = !tint.is(nb::ellipsis());  // ...: left as it is; None: the meshes' own colours
+                const uint8_t t = set_tint ? colour_of(tint.is_none() ? std::nullopt : std::optional<int>(nb::cast<int>(tint)), "tint") : 0;
                 for_subtree(w, n.entity, [&](world::Entity e) {
                     if (!w.has_renderer(e)) return;
                     auto& r = w.renderer(e);
-                    if (tint) r.tint = *tint;
+                    if (set_tint) r.tint = t;
                     if (fade) r.fade = *fade;
                     if (light) r.light = *light;
                     if (visible) r.visible = *visible;
                     if (ground_fog) r.ground_fog = *ground_fog;
                 });
             },
-            "tint"_a = nb::none(), "fade"_a = nb::none(), "light"_a = nb::none(), "visible"_a = nb::none(),
-            "ground_fog"_a = nb::none(), "Set these on it and every descendant that draws (a whole rig: fade, light ...).")
+            "tint"_a.none() = nb::ellipsis(), "fade"_a = nb::none(), "light"_a = nb::none(), "visible"_a = nb::none(),
+            "ground_fog"_a = nb::none(),
+            "Set these on it and every descendant that draws (a whole rig: fade, light ...); the ones not given stay. "
+            "tint=None takes the tints off.")
         .def("destroy", [](PyNode& n) { n.w().destroy(n.entity); }, "Remove it and its children.")
         .def("__eq__", [](PyNode& a, PyNode& b) { return a.entity == b.entity; })
         .def("__hash__", [](PyNode& n) { return uint32_t(entt::to_integral(n.entity)); });
@@ -1380,7 +1396,7 @@ NB_MODULE(alia_engine, m) {
              [](PyEmitter& n, int count, std::optional<std::array<float, 3>> at, std::optional<int> tint) {
                  n.em();
                  glm::vec3 p = at ? glm::vec3((*at)[0], (*at)[1], (*at)[2]) : glm::vec3(0.0f);
-                 n.w().burst(n.entity, count, at ? &p : nullptr, tint ? *tint : -1);
+                 n.w().burst(n.entity, count, at ? &p : nullptr, tint ? colour_of(tint, "tint") : -1);
              },
              "count"_a, "at"_a = nb::none(), "tint"_a = nb::none(),
              "count particles now: from the emitter, or from `at` (world space; directions still in the "
@@ -1533,7 +1549,7 @@ NB_MODULE(alia_engine, m) {
         .def(
             "spawn",
             [](PyWorld& pw, uint32_t mesh, const std::string& name, std::optional<PyNode*> parent,
-               std::array<float, 3> position, float yaw, float pitch, float roll, nb::object scale, uint8_t tint,
+               std::array<float, 3> position, float yaw, float pitch, float roll, nb::object scale, std::optional<int> tint,
                float fade, render::Light light, bool ground_fog, bool visible, bool active, const std::string& billboard,
                nb::handle uv_rect) {
                 world::World& w = pw.w();
@@ -1549,13 +1565,13 @@ NB_MODULE(alia_engine, m) {
                     w.destroy(e);
                     throw nb::value_error("alia_engine: bad parent");
                 }
-                if (mesh) w.renderer(e) = {mesh, tint, fade, light, ground_fog, visible, bb, uv};
+                if (mesh) w.renderer(e) = {mesh, colour_of(tint, "tint"), fade, light, ground_fog, visible, bb, uv};
                 if (!name.empty()) w.tag(e).name = name;
                 w.teleport(e);
                 return PyNode{pw.engine_obj, e};
             },
             "mesh"_a = 0, "name"_a = "", "parent"_a = nb::none(), "position"_a = std::array<float, 3>{0, 0, 0},
-            "yaw"_a = 0.0f, "pitch"_a = 0.0f, "roll"_a = 0.0f, "scale"_a = nb::cast(1.0f), "tint"_a = 0,
+            "yaw"_a = 0.0f, "pitch"_a = 0.0f, "roll"_a = 0.0f, "scale"_a = nb::cast(1.0f), "tint"_a = nb::none(),
             "fade"_a = 0.0f, "light"_a = render::Light::Material, "ground_fog"_a = true, "visible"_a = true,
             "active"_a = true, "billboard"_a = "none", "uv_rect"_a = nb::none(),
             "A new node (mesh 0: an empty node, e.g. a parent). Stays until destroy(). billboard, uv_rect: as the "
@@ -1801,7 +1817,7 @@ NB_MODULE(alia_engine, m) {
             [](nb::object self, uint32_t mesh, nb::handle lifetime, nb::handle speed, std::array<float, 3> velocity,
                nb::handle size, nb::handle rotation, nb::handle spin, float gravity, float drag, uint32_t max_particles,
                bool local, const std::string& shape, float radius, float angle, nb::handle size_over_life,
-               nb::handle fade_over_life, uint8_t tint, nb::handle tint_over_life, const std::string& ground, float bounce,
+               nb::handle fade_over_life, std::optional<int> tint, nb::handle tint_over_life, const std::string& ground, float bounce,
                render::Light light, bool ground_fog, const std::string& billboard) {
                 using D = world::ParticleDef;
                 D d;
@@ -1822,8 +1838,10 @@ NB_MODULE(alia_engine, m) {
                 d.angle = angle;
                 d.size_over_life = keys_of(size_over_life);
                 d.fade_over_life = keys_of(fade_over_life);
-                d.tint = tint;
+                d.tint = colour_of(tint, "tint");
                 d.tint_over_life = keys_of(tint_over_life);
+                for (const world::Key& k : d.tint_over_life)
+                    if (k.value < 0 || k.value > 31) throw nb::value_error("tint_over_life: palette indices 0..31");
                 d.ground = choice<D::Ground>(ground, {{"through", D::Through}, {"stop", D::Stop}, {"bounce", D::Bounce}, {"die", D::Die}},
                                              "ground");
                 d.bounce = bounce;
@@ -1835,7 +1853,7 @@ NB_MODULE(alia_engine, m) {
             "mesh"_a, "lifetime"_a = 1.0f, "speed"_a = 0.0f, "velocity"_a = std::array<float, 3>{0, 0, 0}, "size"_a = 1.0f,
             "rotation"_a = 0.0f, "spin"_a = 0.0f, "gravity"_a = 0.0f, "drag"_a = 0.0f, "max_particles"_a = 64u,
             "local"_a = false, "shape"_a = "point", "radius"_a = 0.0f, "angle"_a = 0.5f, "size_over_life"_a = nb::none(),
-            "fade_over_life"_a = nb::none(), "tint"_a = 0, "tint_over_life"_a = nb::none(), "ground"_a = "through",
+            "fade_over_life"_a = nb::none(), "tint"_a = nb::none(), "tint_over_life"_a = nb::none(), "ground"_a = "through",
             "bounce"_a = 0.4f, "light"_a = render::Light::Material, "ground_fog"_a = true, "billboard"_a = "none",
             "A particle template (docs/api.md §6). billboard 'full': each particle faces the view (a sprite: kit.sprite), "
             "its rotation turning it in the view plane. Ranges: a number or (lo, hi); curves: [(t, value)] over the life "
@@ -1916,11 +1934,11 @@ NB_MODULE(alia_engine, m) {
         .def_prop_ro("frame", [](PyEngine& e) -> render::FrameDesc& { return e.get().frame(); },
                      nb::rv_policy::reference_internal, "This frame's camera, sky, fog and lights; kept between frames.")
         .def("draw",
-             [](PyEngine& e, uint32_t mesh, const std::array<float, 12>& model, uint8_t tint, render::Light light,
+             [](PyEngine& e, uint32_t mesh, const std::array<float, 12>& model, std::optional<int> tint, render::Light light,
                 float fade, bool ground_fog, const std::string& billboard, float spin, nb::handle uv_rect) {
-                 e.get().draw({mesh, model, tint, light, ground_fog, fade, billboard_of(billboard), spin, uv_rect_of(uv_rect)});
+                 e.get().draw({mesh, model, colour_of(tint, "tint"), light, ground_fog, fade, billboard_of(billboard), spin, uv_rect_of(uv_rect)});
              },
-             "mesh"_a, "model"_a, "tint"_a = 0, "light"_a = render::Light::Material, "fade"_a = 0.0f,
+             "mesh"_a, "model"_a, "tint"_a = nb::none(), "light"_a = render::Light::Material, "fade"_a = 0.0f,
              "ground_fog"_a = true, "billboard"_a = "none", "spin"_a = 0.0f, "uv_rect"_a = nb::none(),
              "Queue one mesh instance; model is a row-major 3x4 matrix (12 floats). tint, light (MATERIAL: the "
              "material's), fade and ground_fog (False wins over the material) override the materials.")

@@ -38,7 +38,8 @@ struct MeshData {
 // A material as stored (docs/formats.md type 2); the enum values are render::Shading,
 // render::ColorSource, render::Light and render::AlphaMode.
 struct MaterialData {
-    uint8_t shading = 0, color = 0, palette_index = 0, light = 0, alpha_mode = 0;
+    uint8_t shading = 0, color = 0, light = 0, alpha_mode = 0;
+    uint8_t palette_index = 0xFF;     // 0..31, or 0xFF: the mesh's own colours (render::kMeshColours)
     float ambient = -1, diffuse = -1, emissive = 0, opacity = 1;
     bool double_sided = false, fog = true, ground_fog = true;
     std::string texture;              // colour 2: a texture entry of the same pack ("" none: magenta)

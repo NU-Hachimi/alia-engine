@@ -63,9 +63,7 @@ class PhotoMode:
 class Game:
     def init(self, e):
         # one mesh per look (palette_index is baked into the mesh), the cube's mesh swapped
-        # (the colour given to the box too: a material's palette_index 0, black, means "the mesh's colours")
-        self.looks = [e.create_mesh(kit.box(1.2, 1.2, 1.2, m["palette_index"], material=e.create_material(ae.Material(**m))))
-                      for _, m in LOOKS]
+        self.looks = [e.create_mesh(kit.box(1.2, 1.2, 1.2, material=e.create_material(ae.Material(**m)))) for _, m in LOOKS]
         self.look = 0
         self.cube = e.world.spawn(self.looks[0], position=(0, 2, 5))
         e.world.camera.position, e.world.camera.yaw = (0, 2, 0), 0.0

@@ -199,7 +199,7 @@ class Sandbox:
                 self.spinning += [(w.spawn(glass, position=(x + 0.5, 1.2, 0.6), scale=0.7), 0.5),
                                   (w.spawn(glass, position=(x - 0.5, 1.0, -0.6), scale=0.7), -0.4)]
             else:
-                node = w.spawn(m, position=(x, 1.2, 0.0), scale=0.9, tint=BLUE if label == "TINT" else 0)
+                node = w.spawn(m, position=(x, 1.2, 0.0), scale=0.9, tint=BLUE if label == "TINT" else None)
                 node.collider = ae.sphere((0.0, 0.0, 0.0), 1.1, user=k + 1)  # what the crosshair ray hits
                 self.spinning.append((node, 0.5))  # the leaf turns to show its back
                 if label == "FADE":

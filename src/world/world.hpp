@@ -58,7 +58,7 @@ struct PrevTransformComponent {  // the local transform at the start of the curr
 struct MeshRendererComponent {
     uint32_t mesh = 0;
     // Instance overrides (docs/api.md §2), as in StellarAlia's MaterialOverrideComponent.
-    uint8_t tint = 0;
+    uint8_t tint = render::kMeshColours;  // 0..31, or kMeshColours: the mesh's own colours
     float fade = 0;
     render::Light light = render::Light::Material;
     bool ground_fog = true;

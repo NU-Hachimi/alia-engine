@@ -456,8 +456,8 @@ bool HandheldPipeline::check_material(const Material& m, std::string* error) {
         *error = "material: light must be sun or character (unlit is a shading)";
         return false;
     }
-    if (m.palette_index >= kPaletteSize || m.emissive < 0 || m.emissive > 1 || m.opacity < 0 || m.opacity > 1) {
-        *error = "material: palette_index 0..31, emissive and opacity 0..1";
+    if ((m.palette_index >= kPaletteSize && m.palette_index != kMeshColours) || m.emissive < 0 || m.emissive > 1 || m.opacity < 0 || m.opacity > 1) {
+        *error = "material: palette_index 0..31 (or none), emissive and opacity 0..1";
         return false;
     }
     return true;
@@ -533,7 +533,7 @@ bool HandheldPipeline::build(rhi::Device& dev, Mesh& m, const MeshDesc& d, std::
             mat.shading = has_palette ? Shading::Flat : Shading::Smooth;
             mat.color = has_palette ? ColorSource::Palette : ColorSource::Vertex;
         }
-        if (mat.color == ColorSource::Palette && !has_palette && mat.palette_index == 0)
+        if (mat.color == ColorSource::Palette && !has_palette && mat.palette_index == kMeshColours)
             return fail("a palette material without palette_index needs the mesh's tri_palette");
         if (mat.color == ColorSource::Vertex && !has_rgb) return fail("a vertex-colour material needs the mesh's vertex_rgb");
         if (mat.color == ColorSource::Texture && !has_uv) return fail("a textured material needs the mesh's uv");
@@ -569,7 +569,7 @@ bool HandheldPipeline::build(rhi::Device& dev, Mesh& m, const MeshDesc& d, std::
                 if (mat.color == ColorSource::Texture) {
                     v.color[0] = v.color[1] = v.color[2] = v.color[3] = 255;  // the texture as it is (tints multiply)
                 } else if (mat.color == ColorSource::Palette) {
-                    v.color[0] = uint8_t((mat.palette_index ? mat.palette_index : d.tri_palette[t]) % kPaletteSize);
+                    v.color[0] = uint8_t((mat.palette_index != kMeshColours ? mat.palette_index : d.tri_palette[t]) % kPaletteSize);
                 } else {
                     std::memcpy(v.color, &d.vertex_rgb[size_t(f[k]) * 3], 3);
                     v.color[3] = 255;
@@ -786,7 +786,7 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
         const DirLight& l = light == Light::Character ? f.character : f.sun;
         std::memcpy(p.light, l.travel.data(), 3 * sizeof(float));
         p.light[3] = unlit ? 1.0f : (mat.ambient >= 0 ? mat.ambient : l.ambient);
-        p.forward[3] = in.tint ? float(in.tint % kPaletteSize) : -1.0f;
+        p.forward[3] = in.tint != kMeshColours ? float(in.tint % kPaletteSize) : -1.0f;
         p.material[0] = unlit ? 0.0f : (mat.diffuse >= 0 ? mat.diffuse : l.diffuse);
         p.material[1] = std::clamp(in.fade, 0.0f, 1.0f);
         p.material[2] = in.ground_fog && mat.ground_fog ? 1.0f : 0.0f;
@@ -876,7 +876,7 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
                 const Instance* in = members_[g.first + k];
                 InstanceData& d = data.emplace_back();
                 std::memcpy(d.model, in->model.data(), sizeof d.model);
-                d.tint = in->tint ? float(in->tint % kPaletteSize) : -1.0f;
+                d.tint = in->tint != kMeshColours ? float(in->tint % kPaletteSize) : -1.0f;
                 d.fade = std::clamp(in->fade, 0.0f, 1.0f);
                 d.unused[0] = d.unused[1] = 0;
                 if (in->uv_rect[2] != in->uv_rect[0])

@@ -100,11 +100,11 @@ int main(int argc, char** argv) {
     f.character.travel = {-0.6f, -0.5f, 0.6f};
     f.overlay = 0xC0202030;
     std::vector<render::Instance> list;
-    list.push_back({ground_id, at(0, 0, 0), 0, render::Light::Unlit});
+    list.push_back({ground_id, at(0, 0, 0), render::kMeshColours, render::Light::Unlit});
     for (int k = 0; k < 6; k++) list.push_back({cube_id, at((k - 2) * 4.0f, 1, k * 6.0f)});
-    list.push_back({cube_id, at(-5, 2.5f, 3, 0.8f), 0, render::Light::Character});
+    list.push_back({cube_id, at(-5, 2.5f, 3, 0.8f), render::kMeshColours, render::Light::Character});
     list.push_back({cube_id, at(5, 2.5f, 3, 0.8f), 4, render::Light::Sun, false});
-    list.push_back({cube_id, at(0, 4.5f, 8), 0, render::Light::Sun, true, 0.5f});
+    list.push_back({cube_id, at(0, 4.5f, 8), render::kMeshColours, render::Light::Sun, true, 0.5f});
     list.push_back({cube_id, at(0, 1, -100)});  // behind the camera: culled
     std::vector<render::HudCmd> hud;
     hud.push_back({render::HudCmd::Rect, 10, 10, 120, 8, 0x000000A0, 0, {}});
@@ -169,13 +169,13 @@ int main(int argc, char** argv) {
           "vertex-colour material without vertex_rgb refused");
 
     std::vector<render::Instance> mats;
-    mats.push_back({soft_ground, at(0, 0, 0), 0, render::Light::Unlit});
+    mats.push_back({soft_ground, at(0, 0, 0), render::kMeshColours, render::Light::Unlit});
     mats.push_back({two_part, at(-4, 1.5f, 2)});
     mats.push_back({key_cube, at(-1.3f, 1.5f, 2)});
     mats.push_back({half_cube, at(1.3f, 1.5f, 2)});
     mats.push_back({two_part, at(4, 1.5f, 30)});            // far: the glowing faces ignore the fog
     mats.push_back({glass_cube, at(0, 1.2f, -2.5f, 0.9f)}); // in front of the others, half see-through
-    mats.push_back({cube_id, at(4, 1.5f, 2), 0, render::Light::Material, true, 0.0f});
+    mats.push_back({cube_id, at(4, 1.5f, 2), render::kMeshColours, render::Light::Material, true, 0.0f});
     p.render(*dev, f, mats, {});
     // The two two-part cubes share the mesh, light and ground fog: one instanced draw per part.
     check(p.stats().draws == 7 && p.stats().instances == 7, "one draw per part; the same mesh twice is one instanced draw");
@@ -192,7 +192,7 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 40; k++) {
         copies.push_back(p.create_mesh(*dev, cube, &err));
         render::Instance in{cube_id, at(float(k % 8) * 1.6f - 5.6f, 0.6f + float(k / 8) * 1.2f, 6.0f + float(k % 3))};
-        in.tint = uint8_t(k % 5 == 0 ? 0 : 1 + k % 7);
+        in.tint = uint8_t(k % 5 == 0 ? render::kMeshColours : 1 + k % 7);
         in.fade = float(k % 4) * 0.2f;
         crowd.push_back(in);
         in.mesh = copies.back();

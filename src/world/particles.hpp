@@ -41,7 +41,7 @@ struct ParticleDef {
     float angle = 0.5f;         // cone: half angle (rad) around the emitter's +Y
     std::vector<Key> size_over_life;  // multiplies size; empty: 1
     std::vector<Key> fade_over_life;  // fade into the fog colour (1: gone); empty: 0
-    uint8_t tint = 0;                 // palette index replacing the mesh's palette colours (0: keep), unless a burst gives one
+    uint8_t tint = render::kMeshColours;  // palette index replacing the mesh's palette colours (kMeshColours: keep), unless a burst gives one
     std::vector<Key> tint_over_life;  // palette index from t on (steps, not blended); empty: the tint above
     enum Ground : uint8_t { Through, Stop, Bounce, Die } ground = Through;  // on World's heightmap
     float bounce = 0.4f;        // Bounce: kept fraction of the vertical speed

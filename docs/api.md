@@ -55,7 +55,7 @@ ae.run(Game(), argv=sys.argv[1:], title="Hello", app_id="com.example.hello")
 | 摇杆 | `Input` 和 `Actions.axis` 都是 -1..1，+x 向右，**+y 向下**（往前推是负的）；`kit.stick_to_world` 换成地面上的方向 |
 | 网格 | 位置 `array('f')`、索引 `array('H')` 的 bytes；三角形**从外面看逆时针**是正面；`create_mesh` 的 id 从 1 起，0 是"没有网格"（空物体） |
 | 高度图 | `heights[j * n + i]` 是 (`origin_x + i·cell`, `origin_z + j·cell`) 处的高度：一行一行沿 z 排 |
-| 颜色 | 网格、`tint`、粒子：调色板索引（`tint=0` 是"不换色"，所以索引 0 不能当 tint）；`e.frame` 的天空和雾：0xRRGGBB；HUD 和 `overlay`：0xRRGGBBAA |
+| 颜色 | 网格、`tint`、粒子：调色板索引 0–31（0 是黑色）；"不换色"（材质的 `palette_index`、`tint`）是 `None`（main 上改的：以前是 0，所以没法换成黑色）；`e.frame` 的天空和雾：0xRRGGBB；HUD 和 `overlay`：0xRRGGBBAA |
 | 两种像素 | HUD 用场景像素（`e.scene_size`，默认 640×360）；截图是输出尺寸（窗口或 `--size`） |
 
 ### 0.2 容易踩的坑
@@ -117,7 +117,7 @@ ae.run(Game(), argv=sys.argv[1:], title="Game", fixed_hz=60, app_id="com.example
 | `e.world`、`e.actions`、`e.audio`、`e.motion`、`e.rumble(...)`、`e.rumble_pattern(...)` | 世界（§3）、输入动作、声音和体感（§7）；常用的相机、角色控制器在 `alia_kit`（§7.1） |
 | `e.particles(...)` | 粒子模板（§6） |
 | `e.frame` | 天空、雾、灯、叠色，帧与帧之间保留（下表）；相机字段跟着 `w.camera`（§3），用世界的相机就不用管 |
-| `e.draw(mesh, model, tint=0, light=ae.Light.MATERIAL, fade=0, ground_fog=True, billboard="none", spin=0, uv_rect=None)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2）；`billboard`、`spin`、`uv_rect` 见 §3.3（main 上新加的） |
+| `e.draw(mesh, model, tint=None, light=ae.Light.MATERIAL, fade=0, ground_fog=True, billboard="none", spin=0, uv_rect=None)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2）；`billboard`、`spin`、`uv_rect` 见 §3.3（main 上新加的） |
 | `e.hud_rect(x, y, w, h, color)`、`e.hud_text(x, y, text, color, scale, shadow)` | 场景像素坐标，颜色 0xRRGGBBAA |
 | `e.lens`、`e.hud_lens(x, y, w, h, fit=False, color=…)` | 掌机的相机（`docs/camera.md`，main 上新加的）：打开、状态、拍照（可以连游戏画面一起拍：合成照片）；相机画面画进 HUD 的框里 |
 | `e.load_texture(path 或 bytes, max_size=2048, filter="nearest", wrap="clamp", mipmaps=False)`、`e.load_texture_async(...)`、`e.create_texture(w, h, rgba, ...)`、`e.hud_image(tex, x, y, w, h, fit=False, color=…, src=None)` | 纹理和 HUD 里的图片（`docs/textures.md`，main 上新加的）：PNG / JPEG；资源包里的纹理用 `load_assets` |
@@ -159,7 +159,7 @@ box = e.create_mesh(kit.textured_box(1, 1, 1, crate))                 # 网格�
 | `color` | `PALETTE`（默认）/ `VERTEX` / `TEXTURE` | 网格的每三角形调色板索引 / 每顶点 RGB / `texture`（网格要有 `uv`；实例的 `tint` 乘在纹理上；main 上新加的，`docs/textures.md`） |
 | `uv_rect` | `(u0, v0, u1, v1)`，默认 `(0, 0, 1, 1)` | 网格的 uv 落在纹理的哪一块（精灵表的一帧）；`update_material` 换帧（main 上新加的） |
 | `texture` | `Texture` 或 None | `TEXTURE` 用的纹理（`e.load_texture`、`e.create_texture`、`e.lens.texture`）；None、还没加载好或已经 destroy：品红色（"缺纹理"的颜色，一眼看得出）；相机画面还没有时：黑色 |
-| `palette_index` | 0–31 | 非 0：整段都用这个颜色（不需要网格的 `tri_palette`） |
+| `palette_index` | `None`（默认）/ 0–31 | 0–31：整段都用这个颜色（不需要网格的 `tri_palette`；0 是黑色）；`None`：网格自己的颜色（main 上改的：以前用 0 表示"网格自己的"） |
 | `light` | `SUN`（默认）/ `CHARACTER` | 用哪盏灯 |
 | `ambient`、`diffuse` | 0..1，负数 = 用灯的默认值 | |
 | `emissive` | 0..1 | 从受光的颜色混向不受光的颜色（发光的符文、火花）；1 等于不打光 |
@@ -178,9 +178,9 @@ box = e.create_mesh(kit.textured_box(1, 1, 1, crate))                 # 网格�
 
 ```python
 w = e.world
-rock = w.spawn(meshes["rock_a"], position=(x, y, z), yaw=1.2, scale=2.0, tint=0)   # 常驻，直到 destroy()
+rock = w.spawn(meshes["rock_a"], position=(x, y, z), yaw=1.2, scale=2.0)          # 常驻，直到 destroy()
 # 全部参数和默认值：spawn(mesh=0, name="", parent=None, position=(0, 0, 0), yaw=0, pitch=0, roll=0, scale=1,
-#                        tint=0, fade=0, light=ae.Light.MATERIAL, ground_fog=True, visible=True, active=True,
+#                        tint=None, fade=0, light=ae.Light.MATERIAL, ground_fog=True, visible=True, active=True,
 #                        billboard="none", uv_rect=None)                     # 最后两个：§3.3
 base = w.spawn(name="base")                                     # 没有网格：空物体，当父节点
 arm = w.spawn(meshes["arm"], parent=base, position=(0, 1.3, 0)) # 位置、旋转、缩放都相对父节点
@@ -222,7 +222,7 @@ w.spawn(..., active=False)  # 生成时就关着（对象池）
 - 关掉父物体**不改**子物体自己的 `active`；父物体再打开时，子物体回到它们自己的状态（打碎的部件仍然是关的）。
 - 实际状态在每帧合成矩阵的那次遍历里顺便算出来（自己的 && 父物体的），查询时（碰撞、Animator）沿父节点往上看，树不深，代价可以忽略。
 - 一个物体从"实际不在"变成"实际在"的那一步不插值（自动 `teleport()`），不会从关掉前的位置滑过来。
-- `set_subtree` 批量改渲染属性（fade、tint、light、ground_fog）；藏整棵树用 `active`，不用 `set_subtree(visible=False)`（它会冲掉子物体各自的 `visible`）。
+- `set_subtree` 批量改渲染属性（fade、tint、light、ground_fog），没给的不动；`set_subtree(tint=None)` 是把换色去掉；藏整棵树用 `active`，不用 `set_subtree(visible=False)`（它会冲掉子物体各自的 `visible`）。
 
 ### 3.2 挂载：换父节点时保持世界变换
 
@@ -346,7 +346,7 @@ rig_node.slot_variant(3, 1)                                         # 部件槽�
 sparks = e.particles(meshes["spark"], lifetime=(0.2, 0.3), speed=(2, 5), size=1.0, gravity=1.0,
                      shape="cone", angle=0.6,               # point / sphere / hemisphere / cone / ring（radius=）
                      size_over_life=[(0, 1.0), (1, 3.0)], fade_over_life=[(0.7, 0), (1, 1)],
-                     tint=0, tint_over_life=[(0.5, 9)], spin=(-6, 6), rotation=(0, 6.3), drag=0.0,
+                     tint=None, tint_over_life=[(0.5, 9)], spin=(-6, 6), rotation=(0, 6.3), drag=0.0,
                      velocity=(0, 2, 0), ground="bounce", bounce=0.4,   # through / stop / bounce / die
                      max_particles=256, local=False, light=ae.Light.MATERIAL, ground_fog=True)   # 模板
 fx = w.spawn_emitter(sparks, parent=boss.attach_point("brow"), rate=0, seed=1)   # 发射器是物体
@@ -357,8 +357,8 @@ fx.time_scale = 0.25                                          # 慢动作；0 �
 fx.count, fx.clear(), fx.active = False                       # 关掉：不模拟也不画
 ```
 
-- **默认值**：`particles(mesh, lifetime=1, speed=0, velocity=(0, 0, 0), size=1, rotation=0, spin=0, gravity=0, drag=0, max_particles=64, local=False, shape="point", radius=0, angle=0.5, size_over_life=None, fade_over_life=None, tint=0, tint_over_life=None, ground="through", bounce=0.4, light=MATERIAL, ground_fog=True, billboard="none")`；`spawn_emitter(particles, parent=None, position=(0, 0, 0), yaw=0, pitch=0, rate=0, seed=0)`。上面例子里的值不是默认值。
-- **单位**：`lifetime` 秒；`speed`、`velocity` 米/秒（`velocity` 在发射器的坐标系里）；`gravity` 是 9.8 m/s² 的倍数（1 就是地球重力）；`drag` 每秒的减速比例；`size` 乘在网格本身的大小上（单位球的网格 `size=0.1` 就是 10 cm）；`spin`、`rotation`、`angle` 弧度；`fade` 0 是原色、1 是完全融进雾色（不画）；`tint` 是调色板索引，0 是"不换色"。
+- **默认值**：`particles(mesh, lifetime=1, speed=0, velocity=(0, 0, 0), size=1, rotation=0, spin=0, gravity=0, drag=0, max_particles=64, local=False, shape="point", radius=0, angle=0.5, size_over_life=None, fade_over_life=None, tint=None, tint_over_life=None, ground="through", bounce=0.4, light=MATERIAL, ground_fog=True, billboard="none")`；`spawn_emitter(particles, parent=None, position=(0, 0, 0), yaw=0, pitch=0, rate=0, seed=0)`。上面例子里的值不是默认值。
+- **单位**：`lifetime` 秒；`speed`、`velocity` 米/秒（`velocity` 在发射器的坐标系里）；`gravity` 是 9.8 m/s² 的倍数（1 就是地球重力）；`drag` 每秒的减速比例；`size` 乘在网格本身的大小上（单位球的网格 `size=0.1` 就是 10 cm）；`spin`、`rotation`、`angle` 弧度；`fade` 0 是原色、1 是完全融进雾色（不画）；`tint` 是调色板索引（0 是黑色），`None` 是"不换色"。
 - 范围参数是一个数或 `(lo, hi)`；曲线是 `[(t, 值)]`，t 是寿命的 0..1，分段线性、两头保持；`tint_over_life` 是阶梯（调色板索引不插值）。
 - 每步在动画之后模拟（`World::update_particles`），粒子记着上一步的位置，画的时候和别的物体一样插值。满了（`max_particles`）就挤掉最老的：新的效果更要紧（Megalith 原来的 `MAX_SPARKS` 也是这样）。
 - 粒子画成普通的网格实例，同一个模板的粒子被渲染器合成一次 instanced draw（`architecture.md` §6.2）。`fade` 到 1 的不画。
@@ -533,7 +533,7 @@ kit.pal.RED, kit.pal.GRASS, ...        # 默认调色板的索引（网格、tin
 - `kit.pal` 只对默认调色板有意义：`set_palette` 换的是颜色，名字还是这些编号。名字按编号（`src/render/handheld.hpp` 的 `kDefaultPalette`）：`BLACK WHITE LIGHT_GREY GREY DARK_GREY CHARCOAL`（0–5）、`RED ORANGE YELLOW LIME GREEN TEAL`（6–11）、`BLUE NAVY VIOLET MAGENTA PINK BROWN`（12–17）、`TAN CREAM GRASS FOREST STONE SLATE`（18–23）、`SKY DUSK_BLUE GLOW_YELLOW CORAL GLOW_CYAN GLOW_LIME`（24–29）、`GLOW_PINK NEAR_WHITE`（30–31）。
 - 随机数用 Python 的 `random.Random(seed)`，kit 不另外包。
 
-- 形状都可以给 `material=`（一份 `create_material` 的 id）：整个网格用这个材质，颜色是材质的 `palette_index`（它是 0 的话用形状的 `colour`：黑色要把 `colour` 也给成 `kit.pal.BLACK`）。默认材质是平直着色（掌机的棱角感）；要圆滑的球给 `Shading.SMOOTH`，发光的给 `UNLIT` 或自发光（§2）。
+- 形状都可以给 `material=`（一份 `create_material` 的 id）：整个网格用这个材质，颜色是材质的 `palette_index`（`None` 的话用形状的 `colour`）。默认材质是平直着色（掌机的棱角感）；要圆滑的球给 `Shading.SMOOTH`，发光的给 `UNLIT` 或自发光（§2）。
 - `box` 的 `centre` 决定原点在哪：`centre=(0, h / 2, 0)` 原点在底面（放在地上），`(0, -l / 2, 0)` 原点在顶上（四肢挂在关节上）。
 - `Terrain` 的 `colours` 是 (低处, 高处) 两个索引，按中间高度分；或者一个函数 `(x, y, z) -> 索引`，每格一次。`t.node` 是它的物体，`t.height(x, z)` 就是 `world.ground_height`。`height` 可以是任何函数：`kit.hills`、自己写的，或者 `lambda x, z: 0.0`（平地，也是默认）。
 - `environment` 只改 `e.frame` 里的这些：`sky_top`、`sky_horizon`、`fog_color`、`fog_near`、`fog_full`、`ground_fog`、`sun.travel`/`ambient`/`diffuse`、`character.ambient`/`diffuse`；之后再改哪个字段都行。预设的值在 `kit.ENVIRONMENTS`。**引擎没有点光源**：只有太阳和角色光两盏方向光；灯笼、火把这类用自发光材质，看起来亮（§2）。

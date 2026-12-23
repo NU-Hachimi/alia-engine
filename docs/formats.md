@@ -48,14 +48,18 @@ unchanged. Normals are not stored: the engine derives them from the part's shadi
 ### Type 2: material (docs/api.md §2)
 
 ```
-u8 shading (0 flat, 1 smooth, 2 unlit)  u8 colour (0 palette, 1 vertex, 2 texture)  u8 palette index (0..31)  u8 light (0 sun, 1 character)
+u8 shading (0 flat, 1 smooth, 2 unlit)  u8 colour (0 palette, 1 vertex, 2 texture)  u8 palette index (0..31; see flags bit 3)  u8 light (0 sun, 1 character)
 f32 ambient  f32 diffuse        negative: the light's own values
 f32 emissive                    0..1
-u8 alpha mode (0 opaque, 1 blend, 2 cutout, 3 add)  u8 flags (bit 0 double-sided, bit 1 fog, bit 2 ground fog)  u16 0
+u8 alpha mode (0 opaque, 1 blend, 2 cutout, 3 add)  u8 flags (bit 0 double-sided, bit 1 fog, bit 2 ground fog, bit 3 palette index 0 is black)  u16 0
 f32 opacity                     0..1, blend only
 str texture                     u16 length + UTF-8: a texture entry of the same pack ("" none)
 f32 uv_rect[4]                  u0, v0, u1, v1: the part of the texture the mesh's uv 0..1 cover
 ```
+
+The palette index: 1..31 the whole part in that colour; 0 is black with flags bit 3 and "the mesh's own colours"
+without it (the writer stores "none" as 0 without the bit, so every pack from before the bit, 2026-12-23, reads as
+it did, and an older engine reads a black material as "the mesh's own colours").
 
 The texture name and `uv_rect` were added on 2026-11-04 (docs/textures.md T3a) after the first version's fields, so
 an engine from before them reads the rest and stops there; a material without them (an older pack) has no texture
