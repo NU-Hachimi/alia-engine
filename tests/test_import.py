@@ -594,4 +594,22 @@ if ae is not None:
             os.path.join(root, "assets", "p.apak"), "rb").read())[(alia_pack.TEXTURE, "photo")]) == (16, 8, 1),
             "alia assets: max_size and compress for a JPEG")
 
+
+# ---- an emissive texture: added to the base colour texture (the engine has no emissive maps) -----------------------
+g = Gltf()
+base = g.image(rgba_png(2, 1, lambda x, y: (40, 40, 60, 200)), "base")
+glowing = g.image(rgba_png(1, 1, lambda x, y: (200, 180, 0, 255)), "glass")  # another size: sampled nearest
+lit = g.material(name="lamp", emissiveFactor=[1, 0.5, 1], extensions={"KHR_materials_emissive_strength": {"emissiveStrength": 1.0}},
+                 emissiveTexture={"index": glowing}, pbrMetallicRoughness={"baseColorTexture": {"index": base}})
+g.node(name="lamp", mesh=g.mesh([g.prim(QUAD_P, QUAD_I, lit, uv=QUAD_UV)]))
+warn, pw = [], PackWriter()
+got = import_glb(pw, g.glb(), prefix="l", warnings=warn)
+check(got["textures"] == ["l/base+emissive"] and not any("emissive" in x for x in warn),
+      f"an emissive texture is carried over, baked into the base colour ({got['textures']} {warn})")
+import alia_import  # noqa: E402
+w_, h_, px = read_png(alia_import._bake_emissive(rgba_png(2, 1, lambda x, y: (40, 40, 60, 200)),
+                                                 rgba_png(1, 1, lambda x, y: (200, 180, 0, 255)), (1, 0.5, 1), None, "t"))
+check((w_, h_) == (2, 1) and px[:4] == bytes([240, 130, 60, 200]) and px[4:] == px[:4],
+      f"baked: base + emissive x factor, clamped, the base's size and alpha ({list(px)})")
+
 sys.exit(1 if failures else 0)

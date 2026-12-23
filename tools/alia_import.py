@@ -246,6 +246,22 @@ def _add_image(writer, name, data, filter, wrap, mipmaps, compress, where, max_s
         writer.add_texture(name, write_png(width, height, rgba), filter=filter, wrap=wrap, mipmaps=mipmaps)
 
 
+def _bake_emissive(base, emissive, factor, max_size, where):
+    """The base colour image with the emissive image (times its factor) added: a PNG's bytes, at the base's size (after
+    max_size); the emissive image sampled nearest if its size differs. Alpha is the base's."""
+    w, h, rgba = _decode(base, max_size, where)
+    ew, eh, erg = _decode(emissive, max_size, where)
+    out = bytearray(rgba)
+    for y in range(h):
+        ey = y * eh // h
+        for x in range(w):
+            i, j = (y * w + x) * 4, (ey * ew + x * ew // w) * 4
+            for c in range(3):
+                if erg[j + c]:
+                    out[i + c] = min(255, out[i + c] + int(erg[j + c] * factor[c]))
+    return write_png(w, h, bytes(out))
+
+
 def write_png(width, height, rgba):
     """RGBA bytes (top row first) -> a PNG file's bytes: 8-bit RGBA, no filter, zlib level 9 (the same image always
     gives the same bytes)."""
@@ -358,6 +374,7 @@ class GlbMaterial:
         self.name, self.base_color, self.texture = name, tuple(base_color), texture  # texture: an index into images
         self.alpha_mode, self.alpha_cutoff, self.double_sided = alpha_mode, alpha_cutoff, double_sided
         self.unlit, self.emissive = unlit, tuple(emissive)
+        self.emissive_texture = None  # an index into images: baked into the base colour texture (no emissive maps)
         self.wrap, self.filter = None, None  # from the texture's sampler: "repeat"/"clamp", "nearest"/"linear"
 
     def __repr__(self):
@@ -553,6 +570,11 @@ def read_glb(src, merge=True, scale=1.0, warnings=None, rig=False):
                           double_sided=m.get("doubleSided", False),
                           unlit="KHR_materials_unlit" in m.get("extensions", {}),
                           emissive=m.get("emissiveFactor", (0, 0, 0)))
+        strength = m.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0)
+        mat.emissive = tuple(v * strength for v in mat.emissive)
+        einfo = m.get("emissiveTexture")
+        if einfo is not None and "source" in textures[einfo["index"]]:
+            mat.emissive_texture = textures[einfo["index"]]["source"]
         info = pbr.get("baseColorTexture")
         if info is not None:
             t = textures[info["index"]]
@@ -732,17 +754,23 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
     image_names = {}
 
     def texture_name(index, mat):
-        if index not in image_names:
-            label = f"{prefix}/{scene.images[index].name}"
+        glows = mat.emissive_texture is not None and any(v > 0 for v in mat.emissive)
+        key = (index, mat.emissive_texture, mat.emissive) if glows else index
+        if key not in image_names:
+            label = f"{prefix}/{scene.images[index].name}" + ("+emissive" if glows else "")
             taken, n = {t for t in image_names.values()}, 2
             unique = label
             while unique in taken:
                 unique, n = f"{label}.{n}", n + 1
-            _add_image(writer, unique, scene.images[index].data, filter or mat.filter or "nearest", mat.wrap or "repeat",
+            data = scene.images[index].data
+            if glows:  # the emissive map added to the base colour (the engine has no emissive maps): what glows is bright
+                data = _bake_emissive(data, scene.images[mat.emissive_texture].data, mat.emissive, max_size,
+                                      f"{where}: material {mat.name}")
+            _add_image(writer, unique, data, filter or mat.filter or "nearest", mat.wrap or "repeat",
                        mipmaps, compress, f"{where}: image {scene.images[index].name}", max_size)
-            image_names[index] = unique
+            image_names[key] = unique
             names["textures"].append(unique)
-        return image_names[index]
+        return image_names[key]
 
     material_names = {}
 
@@ -764,8 +792,9 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
             _warn(warnings, f"{where}: material {mat.name}: alphaCutoff {mat.alpha_cutoff} becomes 0.5 (the engine's)")
         if textured and any(abs(v - 1) > 1e-3 for v in mat.base_color[:3]):
             _warn(warnings, f"{where}: material {mat.name}: its base colour factor isn't applied to the texture")
-        if any(v > 0 for v in mat.emissive):
-            _warn(warnings, f"{where}: material {mat.name}: emissive is ignored")
+        if any(v > 0 for v in mat.emissive) and not (textured and mat.emissive_texture is not None):
+            _warn(warnings, f"{where}: material {mat.name}: emissive is ignored (only an emissive texture on a textured "
+                            "material is carried over, added to its base colour)")
         kw = dict(shading="unlit" if mat.unlit else shading, double_sided=mat.double_sided, alpha_mode=alpha,
                   opacity=min(max(mat.base_color[3], 0.0), 1.0) if alpha == "blend" else 1.0)
         if textured:

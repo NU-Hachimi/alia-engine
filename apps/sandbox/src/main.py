@@ -381,7 +381,7 @@ class Sandbox:
         lamp.set_parent(chain, keep_world=True)          # the lantern hangs from the chain from now on
         glow = e.create_material(ae.Material(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE,
                                              texture=kit.glow_texture(e), alpha_mode=ae.AlphaMode.ADD,
-                                             palette_index=YELLOW))
+                                             depth_offset=0.3))  # in front of the lantern, not cut by it
         w.spawn(e.create_mesh(kit.sprite(0.7, 0.7, glow, pivot=(0.5, 0.5))), parent=lamp, billboard="full",
                 tint=YELLOW)
         self.lantern = (chain, chain.position)

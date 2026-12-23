@@ -93,7 +93,8 @@ scene = read_glb("pipeline/robot.glb", rig=True)              # 再加 .nodes：
 | `alphaMode` MASK / BLEND | `CUTOUT`（阈值固定 0.5）/ `BLEND`（不透明度 = 因子的 alpha） |
 | `doubleSided`、`KHR_materials_unlit` | `double_sided`、`UNLIT` |
 | 金属度、粗糙度、法线贴图、遮蔽 | 丢掉（掌机的着色模型，`api.md` §2） |
-| 自发光、贴图上的颜色因子、`KHR_texture_transform`、镜像重复、蒙皮、变形目标 | 不带过来，记一条警告（蒙皮的模型按静止姿势导入） |
+| 带纹理的材质上的自发光贴图（`emissiveTexture` × `emissiveFactor` × `KHR_materials_emissive_strength`） | 导入时加到底色纹理里（引擎没有自发光贴图，运行时仍然只有一张纹理）：发光的地方变亮，纹理名后面加 `+emissive`；仍然受光照明暗（2026-12-23） |
+| 其他自发光（没有纹理的、只有因子的）、贴图上的颜色因子、`KHR_texture_transform`、镜像重复、蒙皮、变形目标 | 不带过来，记一条警告（蒙皮的模型按静止姿势导入） |
 | 线、点；Draco / meshopt 压缩；稀疏访问器；不是 PNG / JPEG 的图片 | 报错（导出时关掉） |
 
 ### 2.1 纹理太大：`max_size`
