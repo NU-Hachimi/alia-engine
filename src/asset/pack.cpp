@@ -172,6 +172,10 @@ bool Pack::read_material(const Entry& e, MaterialData* out, std::string* error) 
         for (float& v : m.uv_rect) v = r.f32();
         if (!r.ok) return fail(error, e.name + ": truncated material");
     }
+    if (r.at < r.n) {  // added after uv_rect (2026-12-23)
+        m.depth_offset = r.f32();
+        if (!r.ok || !(m.depth_offset >= 0)) return fail(error, e.name + ": bad depth_offset");
+    }
     *out = m;
     return true;
 }

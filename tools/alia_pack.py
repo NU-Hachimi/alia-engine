@@ -129,7 +129,7 @@ class PackWriter:
 
     def add_material(self, name, shading="flat", color="palette", palette_index=None, light="sun", ambient=-1.0,
                      diffuse=-1.0, emissive=0.0, alpha_mode="opaque", opacity=1.0, double_sided=False, fog=True,
-                     ground_fog=True, texture="", uv_rect=(0.0, 0.0, 1.0, 1.0)):
+                     ground_fog=True, texture="", uv_rect=(0.0, 0.0, 1.0, 1.0), depth_offset=0.0):
         """A material (docs/api.md §2); meshes in the same pack name it in their submeshes. color='texture':
         `texture` names a texture of the same pack (add_texture), uv_rect the part of it the mesh's uv cover.
         palette_index: 0..31 the whole mesh in that colour (0 black), None the mesh's own colours."""
@@ -141,6 +141,8 @@ class PackWriter:
             raise PackError(f"{name}: palette_index 0..31, emissive and opacity 0..1, alpha_mode opaque, blend or cutout")
         if texture and color != "texture":
             raise PackError(f"{name}: texture= needs color='texture'")
+        if not depth_offset >= 0:
+            raise PackError(f"{name}: depth_offset >= 0")
         if len(uv_rect) != 4:
             raise PackError(f"{name}: uv_rect is (u0, v0, u1, v1)")
         if any(n == name and t == MATERIAL for t, n, _ in self.entries):
@@ -152,7 +154,8 @@ class PackWriter:
         # the texture name and uv_rect come after the first version's fields: older engines stop before them
         self.entries.append((MATERIAL, name, _MATERIAL.pack(*fields, ambient, diffuse, emissive, ALPHA[alpha_mode],
                                                             flags, 0, opacity)
-                             + struct.pack("<H", len(raw)) + raw + struct.pack("<4f", *uv_rect)))
+                             + struct.pack("<H", len(raw)) + raw + struct.pack("<4f", *uv_rect)
+                             + struct.pack("<f", depth_offset)))  # after uv_rect: older engines stop before it
 
     def add_mesh(self, name, positions, indices, tri_palette=None, vertex_rgb=None, double_sided=False,
                  submeshes=None, uv=None):

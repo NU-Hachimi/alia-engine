@@ -651,18 +651,16 @@ def quad(width=1.0, height=1.0, material=None, centre=(0.0, 0.0, 0.0), tiles=1, 
     return _mesh(p, [0, 1, 2, 0, 2, 3], [colour, colour], material, uv)
 
 
-def sprite(width=1.0, height=1.0, material=None, pivot=(0.5, 0.0), colour=1, forward=0.0):
+def sprite(width=1.0, height=1.0, material=None, pivot=(0.5, 0.0), colour=1):
     """A sprite: a rectangle facing +Z with +X to its right, the way billboards are turned to the camera (Node
     billboard='upright' for HD-2D characters and props, 'full' for particles). pivot: the point of the picture at
     the node's position, (0..1, 0..1) from its bottom-left; default the middle of the bottom edge (feet on the
     ground). For pixel art: a CUTOUT texture material with nearest filtering, and a size of (pixels / pixels per
-    metre). The frame comes from the node's uv_rect (Flipbook). forward (m): the picture that much towards the
-    camera (+Z) from the node: a glow round a lamp then lies in front of the lamp instead of cutting through it (the
-    part of the lamp behind a glow's plane gets the glow added, the part in front doesn't: two colours)."""
+    metre). The frame comes from the node's uv_rect (Flipbook). A glow on a lamp: give its material a
+    depth_offset, so the lamp doesn't cut through it."""
     x0, y0 = -width * pivot[0], -height * pivot[1]
     x1, y1 = x0 + width, y0 + height
-    z = forward
-    p = [x0, y0, z, x1, y0, z, x1, y1, z, x0, y1, z]
+    p = [x0, y0, 0.0, x1, y0, 0.0, x1, y1, 0.0, x0, y1, 0.0]
     uv = [0, 1, 1, 1, 1, 0, 0, 0]  # the picture's top-left at the top-left
     return _mesh(p, [0, 1, 2, 0, 2, 3], [colour, colour], material, uv)
 

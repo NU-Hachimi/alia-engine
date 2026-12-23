@@ -511,16 +511,16 @@ NB_MODULE(alia_engine, m) {
             [](render::Material* self, render::Shading shading, render::ColorSource color, std::optional<int> palette_index,
                render::Light light, float ambient, float diffuse, float emissive, render::AlphaMode alpha_mode,
                float opacity, bool double_sided, bool fog, bool ground_fog, nb::handle texture,
-               std::array<float, 4> uv_rect) {
+               std::array<float, 4> uv_rect, float depth_offset) {
                 new (self) render::Material{shading, color,      colour_of(palette_index, "palette_index"), light,        ambient, diffuse,
                                             emissive, alpha_mode, opacity,      double_sided, fog,     ground_fog,
-                                            texture_id(texture), uv_rect};
+                                            texture_id(texture), uv_rect, depth_offset};
             },
             "shading"_a = render::Shading::Flat, "color"_a = render::ColorSource::Palette, "palette_index"_a = nb::none(),
             "light"_a = render::Light::Sun, "ambient"_a = -1.0f, "diffuse"_a = -1.0f, "emissive"_a = 0.0f,
             "alpha_mode"_a = render::AlphaMode::Opaque, "opacity"_a = 1.0f, "double_sided"_a = false, "fog"_a = true,
             "ground_fog"_a = true, "texture"_a = nb::none(),
-            "uv_rect"_a = std::array<float, 4>{0, 0, 1, 1})
+            "uv_rect"_a = std::array<float, 4>{0, 0, 1, 1}, "depth_offset"_a = 0.0f)
         .def_rw("shading", &render::Material::shading)
         .def_rw("color", &render::Material::color)
         .def_prop_rw("palette_index", [](render::Material& m) { return colour_out(m.palette_index); },
@@ -535,6 +535,9 @@ NB_MODULE(alia_engine, m) {
         .def_rw("double_sided", &render::Material::double_sided)
         .def_rw("fog", &render::Material::fog)
         .def_rw("ground_fog", &render::Material::ground_fog)
+        .def_rw("depth_offset", &render::Material::depth_offset,
+                "Metres towards the eye along each vertex's line of sight: the same place on the screen, only nearer "
+                "for the depth test (a glow sprite in front of its lamp).")
         .def_prop_rw(
             "texture", [](render::Material& mat) { return mat.texture; },
             [](render::Material& mat, nb::handle t) { mat.texture = texture_id(t); },

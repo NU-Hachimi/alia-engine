@@ -257,6 +257,7 @@ bool Engine::load_assets(const asset::Pack& pack, const std::string& where, bool
             else ALIA_WARN("%s: material %s: no texture %s in the pack (magenta)", where.c_str(), entry.name.c_str(), d.texture.c_str());
         }
         m.uv_rect = {d.uv_rect[0], d.uv_rect[1], d.uv_rect[2], d.uv_rect[3]};
+        m.depth_offset = d.depth_offset;
         uint32_t id = pipeline_.create_material(m, error);
         if (!id) return fail(entry.name);
         a.materials[entry.name] = id;

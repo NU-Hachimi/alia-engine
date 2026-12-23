@@ -164,6 +164,7 @@ box = e.create_mesh(kit.textured_box(1, 1, 1, crate))                 # 网格�
 | `ambient`、`diffuse` | 0..1，负数 = 用灯的默认值 | |
 | `emissive` | 0..1 | 从受光的颜色混向不受光的颜色（发光的符文、火花）；1 等于不打光 |
 | `alpha_mode`、`opacity` | `OPAQUE`（默认）/ `BLEND` | 半透明的段在所有不透明之后、按实例中心从远到近画，测深度不写深度（有填充率代价，`architecture.md` §6.2）。`CUTOUT`：纹理的 alpha 低于一半的地方不画（树叶、栅栏），不排序、照常合批。`ADD`：颜色 × alpha × `opacity` 加到后面的东西上（光晕、火花、魔法），最后画、不排序、照常合批（instanced），两面都画，测深度不写深度；`fade` 和雾让它变成"什么都不加"（朝黑色，不朝雾色）（main 上新加的） |
+| `depth_offset` | 米，默认 0 | 每个顶点沿它到眼睛的连线往眼睛挪这么多：画面上的位置不变，只是深度测试时更近。灯上的光晕（`ADD` 的公告板）给它灯的半径多一点，灯就不会把光晕切成两半（光晕后面那半被加亮、前面那半没有）；从任何角度、在画面任何位置都一样（main 上新加的） |
 | `double_sided` | bool | 不剔除背面 |
 | `fog`、`ground_fog` | bool | 是否受距离雾、贴地雾影响 |
 
@@ -499,8 +500,7 @@ kit.cylinder(radius, height, colour, segments=10, cap=None)  # 立着的圆柱�
 kit.plane(width, depth, colour, divisions=1, checker=None, tiles=None)   # y=0 的平地，checker 给了就是棋盘格；tiles：带纹理时铺几遍
 kit.quad(width, height, material, centre=(0, 0, 0), tiles=1) # 立着的矩形，朝 -Z，纹理正着贴：牌子、屏幕、树叶片（main 上新加的）
 kit.textured_box(sx, sy, sz, material, centre=(0, 0, 0))     # 每个面贴整张纹理的箱子（main 上新加的）
-kit.sprite(width=1, height=1, material=None, pivot=(0.5, 0), forward=0)  # 精灵：朝 +Z 的方片，给公告板用（§3.3）；pivot 从左下角算，默认底边中点；
-                                                              # forward：往相机方向挪多少米（灯的光晕放在灯前面，不穿过灯，main 上新加的）
+kit.sprite(width=1, height=1, material=None, pivot=(0.5, 0))  # 精灵：朝 +Z 的方片，给公告板用（§3.3）；pivot 从左下角算，默认底边中点
 kit.frames(tex.regions, "coin")           # 图集里 coin0、coin1 … 按数字排的 uv rect 列表（main 上新加的）
 book = kit.Flipbook(frames, fps=10, loop=True, offset=0)     # 帧动画：book.update(dt)、book.rect、book.frame、book.done、book.apply(node)
 kit.glow_texture(e, size=32, softness=1.0)  # 软边的白点纹理：光晕、火花（ADD 材质 + kit.sprite，§3.3）（main 上新加的）

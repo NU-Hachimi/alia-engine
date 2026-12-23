@@ -55,6 +55,7 @@ u8 alpha mode (0 opaque, 1 blend, 2 cutout, 3 add)  u8 flags (bit 0 double-sided
 f32 opacity                     0..1, blend only
 str texture                     u16 length + UTF-8: a texture entry of the same pack ("" none)
 f32 uv_rect[4]                  u0, v0, u1, v1: the part of the texture the mesh's uv 0..1 cover
+f32 depth_offset                m towards the eye (>= 0; added 2026-12-23: an older material ends before it, 0)
 ```
 
 The palette index: 1..31 the whole part in that colour; 0 is black with flags bit 3 and "the mesh's own colours"

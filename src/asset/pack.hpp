@@ -44,6 +44,7 @@ struct MaterialData {
     bool double_sided = false, fog = true, ground_fog = true;
     std::string texture;              // colour 2: a texture entry of the same pack ("" none: magenta)
     float uv_rect[4] = {0, 0, 1, 1};  // u0, v0, u1, v1
+    float depth_offset = 0;           // m towards the eye (added 2026-12-23 after uv_rect)
 };
 
 // A texture (docs/formats.md type 4): an image file as it was given (format 0: PNG or JPEG, decoded

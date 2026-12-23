@@ -592,9 +592,9 @@ class Town:
         cut = dict(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=tex, alpha_mode=ae.AlphaMode.CUTOUT)
         self.billboard_cards = [e.create_mesh(kit.sprite(0.9, 0.9, e.create_material(M(**cut, uv_rect=r)))) for r in cards]
         glow = e.create_material(M(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=kit.glow_texture(e),
-                                   alpha_mode=ae.AlphaMode.ADD, opacity=0.7))
-        # in front of the lantern (its half-diagonal with the cap ~0.35 m), not through it
-        self.glow = e.create_mesh(kit.sprite(1.4, 1.4, glow, pivot=(0.5, 0.5), forward=0.45))
+                                   alpha_mode=ae.AlphaMode.ADD, opacity=0.7,
+                                   depth_offset=0.45))  # in front of the lantern (half-diagonal with the cap ~0.35 m)
+        self.glow = e.create_mesh(kit.sprite(1.4, 1.4, glow, pivot=(0.5, 0.5)))
         smoke_mat = e.create_material(M(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=kit.glow_texture(e),
                                         alpha_mode=ae.AlphaMode.BLEND, palette_index=P.LIGHT_GREY, opacity=0.5))
         self.smoke = e.particles(e.create_mesh(kit.sprite(1.0, 1.0, smoke_mat, pivot=(0.5, 0.5))), lifetime=(2.5, 3.5),

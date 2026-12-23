@@ -61,6 +61,9 @@ struct Material {
     // The part of the texture the mesh's uv 0..1 covers (u0, v0, u1, v1; top-left origin): a frame of a sprite
     // sheet. Read at every draw, so update_material switches frames without uploading anything.
     std::array<float, 4> uv_rect{0, 0, 1, 1};
+    // Metres towards the eye, each vertex along its own line of sight: on the screen nothing moves, only the depth
+    // test sees it nearer (a glow sprite in front of the lamp it sits on instead of cut by it). 0: off.
+    float depth_offset = 0;
 };
 
 // A run of triangles drawn with one material.

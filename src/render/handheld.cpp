@@ -31,7 +31,7 @@ struct HudVertex {
 layout(std140) uniform Params {
     mat4 u_view_proj;
     vec4 u_model[3];   // rows of the 3x4 model matrix
-    vec4 u_eye;        // xyz: eye
+    vec4 u_eye;        // xyz: eye; w: the material's depth_offset (m towards the eye)
     vec4 u_forward;    // xyz: view direction; w: tint palette index, -1 for none
     vec4 u_light;      // xyz: direction the light travels; w: ambient
     vec4 u_material;   // x: diffuse; y: fade; z: 1 = ground fog applies; w: emissive
@@ -84,7 +84,12 @@ void main() {
     vec3 w = vec3(dot(ROW0, p), dot(ROW1, p), dot(ROW2, p));
     vec3 n = vec3(dot(ROW0.xyz, a_normal), dot(ROW1.xyz, a_normal), dot(ROW2.xyz, a_normal));
     n = n / max(length(n), 1e-6);
-    gl_Position = u_view_proj * vec4(w, 1.0);
+    // depth_offset: each vertex that far towards the eye along its own line of sight, so it stays on the same pixel
+    // and only its depth changes (a glow in front of its lamp from any angle; never past the eye). Lighting and fog
+    // keep the real position.
+    vec3 to_eye = u_eye.xyz - w;
+    float eye_dist = max(length(to_eye), 1e-6);
+    gl_Position = u_view_proj * vec4(w + to_eye * min(u_eye.w / eye_dist, 0.9), 1.0);
     vec3 c;
 #ifdef TEXTURED
     c = TINT >= 0.0 ? texelFetch(u_tex0, ivec2(int(TINT), 0), 0).rgb : a_color.rgb;  // what the texture is multiplied by
@@ -460,6 +465,10 @@ bool HandheldPipeline::check_material(const Material& m, std::string* error) {
         *error = "material: palette_index 0..31 (or none), emissive and opacity 0..1";
         return false;
     }
+    if (!(m.depth_offset >= 0)) {
+        *error = "material: depth_offset >= 0";
+        return false;
+    }
     return true;
 }
 
@@ -753,6 +762,7 @@ void HandheldPipeline::render_into(rhi::Device& dev, rhi::TargetH target, int W,
     // or additive.
     auto bind_material_texture = [&](const Material& mat) {
         p.fog[3] = mat.alpha_mode == AlphaMode::Cutout ? 1.0f : mat.alpha_mode == AlphaMode::Add ? 2.0f : 0.0f;
+        p.eye[3] = std::max(mat.depth_offset, 0.0f);
         const auto& r = mat.uv_rect;
         p.uv[0] = r[0], p.uv[1] = r[1], p.uv[2] = r[2] - r[0], p.uv[3] = r[3] - r[1];
         if (mat.color != ColorSource::Texture) return;

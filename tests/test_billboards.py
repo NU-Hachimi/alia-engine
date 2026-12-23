@@ -31,6 +31,7 @@ def rgba(w, h, fn):
 
 
 RED, GREEN, BLUE, WHITE, BLACK = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0)
+PAL_RED, PAL_GREEN = (220, 60, 50), (50, 140, 70)  # the default palette's RED and GREEN
 # 2x2: red top-left, green top-right, blue bottom-left, white bottom-right
 QUAD4 = rgba(2, 2, lambda x, y: [RED, GREEN, BLUE, WHITE][y * 2 + x] + (255,))
 
@@ -231,6 +232,35 @@ with tempfile.TemporaryDirectory() as tmp:
                 submeshes=[(0, 2, "glow")])
     assets = e.load_assets(pw.bytes())
     check(e.material(assets.materials["glow"]).alpha_mode == ae.AlphaMode.ADD, "a pack's material: alpha_mode 'add'")
+
+    # depth_offset: a sprite inside a box (its plane behind the box's front face) shows in front of it with an offset
+    # bigger than that, and stays exactly where it was on the screen, also off the middle of the view
+    look((0.0, 0.0, 0.0), 0.0)
+    unlit = lambda **kw: e.create_material(M(shading=ae.Shading.UNLIT, **kw))  # noqa: E731
+    box = e.create_mesh(kit.box(1, 1, 1, kit.pal.RED, material=unlit()))
+    plain = e.create_mesh(kit.sprite(0.6, 0.6, unlit(palette_index=kit.pal.GREEN), pivot=(0.5, 0.5)))
+    lifted = e.create_mesh(kit.sprite(0.6, 0.6, unlit(palette_index=kit.pal.GREEN, depth_offset=0.5), pivot=(0.5, 0.5)))
+    full = {"billboard": "full"}
+    x = 320 - int(1.5 / 4 * 320 / math.tan(math.radians(37.5)))  # the box's middle on the screen (+x is left, yaw 0)
+    inside = lambda sprite: shot((box, at(1.5, 0, 4), {}), (sprite, at(1.5, 0, 3.8), full))  # noqa: E731
+    hidden, shown = inside(plain)(x, 180), inside(lifted)(x, 180)
+    check(near(hidden, PAL_RED), f"a sprite inside a box: hidden by its front face ({hidden})")
+    check(near(shown, PAL_GREEN), f"depth_offset 0.5: the sprite in front of the box ({shown})")
+    a_, b_ = shot((plain, at(1.5, 0.5, 3.8), full)), shot((lifted, at(1.5, 0.5, 3.8), full))
+    row = [(x + dx, 180 - 50) for dx in range(-60, 61, 2)] + [(x, 180 - 50 + dy) for dy in range(-60, 61, 2)]
+    check(all(a_(*q) == b_(*q) for q in row), "depth_offset: the same pixels on the screen, off the middle too")
+    check(e.material(unlit(depth_offset=0.5)).depth_offset == 0.5, "depth_offset read back")
+    pw = PackWriter()
+    pw.add_material("lifted", palette_index=3, depth_offset=0.45)
+    pw.add_material("plain", palette_index=3)
+    got = e.load_assets(pw.bytes()).materials
+    check(abs(e.material(got["lifted"]).depth_offset - 0.45) < 1e-6 and e.material(got["plain"]).depth_offset == 0,
+          "a pack's material: depth_offset")
+    try:
+        e.create_material(M(depth_offset=-1))
+        check(False, "a negative depth_offset refused")
+    except ValueError:
+        check(True, "a negative depth_offset refused")
     e.close()
 
 if failures:
