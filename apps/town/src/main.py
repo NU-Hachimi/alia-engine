@@ -4,7 +4,8 @@ game (Python, World, culling, instancing, rigs, billboards, particles), to see w
 - houses in six variants, with windows, doors, chimneys and roofs (400-600 triangles each), and a church with a
   tower in the square;
 - trees in three kinds, bushes, garden fences, grass and flowers;
-- street lamps with soft ADD glows, chimney smoke, a fountain;
+- street lamps (an outside glTF model, the sandbox's lantern: a rig of three textured parts, 3.3k triangles) with
+  soft ADD glows, chimney smoke, a fountain;
 - NPCs walking the streets: rigs of nine bones with a walk animation, steered in Python.
 
 Three looks, to see what each costs (--look, EAST cycles them):
@@ -53,8 +54,7 @@ TILE = {"plaster": 2.0, "brick": 1.6, "roof": 1.4, "wood": 1.2, "stone": 1.2, "c
         "bark": 1.0, "glass": None, "door": None}
 CARDS = ("leaves", "fir", "bush", "tuft", "flower_red", "flower_yellow", "flower_violet")
 # the flat look: the palette colour of a textured part that is white (untinted) when textured
-# the palette's GLOW_ colours are lights (the lamps' lanterns): self-lit, no sun shading, in every look
-GLOWS = {P.GLOW_YELLOW, P.GLOW_CYAN, P.GLOW_LIME, P.GLOW_PINK}
+LAMP_SCALE = 1.3  # the lantern post is 2.6 m as imported: 3.4 m, a street lamp beside two-storey houses
 FLAT_OF = {"door": P.BROWN, "brick": P.CORAL, "glass": P.SKY, "bark": P.BROWN, "grass": P.GRASS, "cobble": P.STONE}
 
 
@@ -225,9 +225,7 @@ class Style:
         key = (tex, colour, cutout)
         if key not in self.cache:
             M = ae.Material
-            if tex is None and colour in GLOWS:
-                m = M(shading=ae.Shading.UNLIT, palette_index=colour, emissive=1.0)
-            elif tex is None:
+            if tex is None:
                 m = M(color=ae.ColorSource.PALETTE, palette_index=colour)
             else:
                 m = M(color=ae.ColorSource.TEXTURE, texture=self.texture(tex, colour))
@@ -249,7 +247,7 @@ def _cross(a, b):
 
 class Geo:
     """Triangles with a palette colour and a texture name each (None: the colour alone), built up from parts. As a
-    mesh: flat (no textures: the triangles' palette colours, a self-lit part for the GLOWS) or textured (one part per texture and colour,
+    mesh: flat (no textures: one part, the triangles' palette colours) or textured (one part per texture and colour,
     uv planar: tiled at TILE metres a repeat, or stretched over the face)."""
 
     def __init__(self):
@@ -371,27 +369,13 @@ class Geo:
     def triangles(self):
         return len(self.tris)
 
-    _glow = {}
-
-    @staticmethod
-    def glow_material(e):
-        """Self-lit, the mesh's own colours (one for every flat mesh)."""
-        if id(e) not in Geo._glow:
-            Geo._glow[id(e)] = e.create_material(ae.Material(shading=ae.Shading.UNLIT, emissive=1.0))
-        return Geo._glow[id(e)]
-
     def mesh(self, e, style=None):
         """flat (style None): palette colours, textures ignored; else a part per (texture, colour) in `style`."""
         if style is None:
-            # the lights last, as a part of their own with a self-lit material (the colours still the mesh's)
-            order = sorted(range(len(self.tris)), key=lambda t: self.tris[t][0] in GLOWS)
-            lit = sum(1 for c, _, _ in self.tris if c not in GLOWS)
-            pos = array("f", [c for t in order for v in self.p[3 * t:3 * t + 3] for c in v]).tobytes()
-            subs = [(0, lit, 0)] + ([(lit, len(order) - lit, Geo.glow_material(e))] if lit < len(order) else [])
-            return e.create_mesh(ae.Mesh(pos, array("H", range(3 * len(order))).tobytes(),
+            pos = array("f", [c for v in self.p for c in v]).tobytes()
+            return e.create_mesh(ae.Mesh(pos, array("H", range(len(self.p))).tobytes(),
                                          tri_palette=bytes(FLAT_OF.get(t, c) if c == P.WHITE else c
-                                                           for c, t, _ in (self.tris[k] for k in order)),
-                                         submeshes=subs))
+                                                           for c, t, _ in self.tris)))
         order = sorted(range(len(self.tris)), key=lambda t: (str(self.tris[t][1]), self.tris[t][0], self.tris[t][2]))
         p, uv, subs = [], [], []
         for t in order:
@@ -508,15 +492,6 @@ def tree(kind, cards):
     return g
 
 
-def lamp():
-    g = Geo()
-    g.cylinder(0.09, 3.6, P.CHARCOAL)
-    g.box(0.8, 0.08, 0.08, P.CHARCOAL, (0.35, 3.5, 0))
-    g.box(0.36, 0.45, 0.36, P.GLOW_YELLOW, (0.7, 3.2, 0))
-    g.box(0.46, 0.08, 0.46, P.CHARCOAL, (0.7, 3.45, 0))
-    return g
-
-
 def fence():
     return (Geo().box(0.1, 1.0, 0.1, P.BROWN, (-1.2, 0.5, 0), "wood").box(0.1, 1.0, 0.1, P.BROWN, (1.2, 0.5, 0), "wood")
             .box(2.5, 0.08, 0.06, P.TAN, (0, 0.75, 0), "wood").box(2.5, 0.08, 0.06, P.TAN, (0, 0.4, 0), "wood"))
@@ -593,8 +568,16 @@ class Town:
         self.billboard_cards = [e.create_mesh(kit.sprite(0.9, 0.9, e.create_material(M(**cut, uv_rect=r)))) for r in cards]
         glow = e.create_material(M(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=kit.glow_texture(e),
                                    alpha_mode=ae.AlphaMode.ADD, opacity=0.7,
-                                   depth_offset=0.45))  # in front of the lantern (half-diagonal with the cap ~0.35 m)
-        self.glow = e.create_mesh(kit.sprite(1.4, 1.4, glow, pivot=(0.5, 0.5)))
+                                   depth_offset=0.3))  # in front of the lantern, not cut by it
+        self.glow = e.create_mesh(kit.sprite(0.8, 0.8, glow, pivot=(0.5, 0.5)))
+        # the street lamps: the sandbox's outside model (pipeline/models/README.md), assets/models.apak by `alia assets`
+        pack = next(p for p in (os.path.join(HERE, "assets", "models.apak"), os.path.join(HERE, "..", "assets", "models.apak"))
+                    if os.path.exists(p))  # in the cart: content/assets; from src/: ../assets
+        self.lamp = e.load_assets(pack).rigs["lantern"]
+        probe = e.world.spawn_rig(self.lamp)  # which way the arm points at yaw 0 (atan2(x, z) of the lantern)
+        x, _, z = probe.bone("LanternPole_Lantern").world_position
+        self.lamp_arm = math.atan2(x, z)
+        probe.destroy()
         smoke_mat = e.create_material(M(shading=ae.Shading.UNLIT, color=ae.ColorSource.TEXTURE, texture=kit.glow_texture(e),
                                         alpha_mode=ae.AlphaMode.BLEND, palette_index=P.LIGHT_GREY, opacity=0.5))
         self.smoke = e.particles(e.create_mesh(kit.sprite(1.0, 1.0, smoke_mat, pivot=(0.5, 0.5))), lifetime=(2.5, 3.5),
@@ -629,7 +612,7 @@ class Town:
              "church": church().mesh(e, style), "church_tris": church().triangles,
              "trees": [tree(n, cards).mesh(e, style) for n in range(3)],
              "tree_tris": [tree(n, cards).triangles for n in range(3)],
-             "fence": fence().mesh(e, style), "lamp": lamp().mesh(e, style)}
+             "fence": fence().mesh(e, style)}
         if cards:
             k["bush"] = Geo().cross(1.8, 1.3, "bush", quads=3).mesh(e, style)
             k["plants"] = [Geo().cross(0.9, 0.7, "tuft").mesh(e, style)] + [
@@ -682,11 +665,12 @@ class Town:
             w.spawn(self.street(span + STREET, STREET, True), position=(0.0, 0.0, c))
             for j in range(n + 1):                 # a lamp at every other crossing
                 if (i + j) % 2 == 0:
-                    lamp_node = w.spawn(k["lamp"], position=(c + 2.2, 0.0, off + j * PITCH - STREET / 2 + 2.2),
-                                        yaw=rng.uniform(0, 6.3))
-                    # the glow's colour is the node's tint (a texture material's colour is its texture): a deeper
-                    # yellow than the lantern's GLOW_YELLOW, so the lantern under it stays warm instead of white
-                    w.spawn(self.glow, parent=lamp_node, position=(0.7, 3.2, 0.0), billboard="full", tint=P.YELLOW)
+                    # on the corner, the lantern hanging out over the crossing (+-0.3 rad, not all alike)
+                    post = w.spawn_rig(self.lamp, position=(c + 2.2, 0.0, off + j * PITCH - STREET / 2 + 2.2),
+                                       yaw=math.atan2(-1.0, -1.0) - self.lamp_arm + rng.uniform(-0.3, 0.3))
+                    post.scale = LAMP_SCALE
+                    # the glow in the lantern, coloured by the node's tint (a texture material's colour is its texture)
+                    w.spawn(self.glow, parent=post.bone("LanternPole_Lantern"), billboard="full", tint=P.YELLOW)
         self.houses = 0
         for bx in range(n):
             for bz in range(n):

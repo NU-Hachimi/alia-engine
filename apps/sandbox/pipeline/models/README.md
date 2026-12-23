@@ -2,8 +2,9 @@
 
 `lantern.glb`: the **Lantern** of the Khronos glTF sample assets
 (github.com/KhronosGroup/glTF-Sample-Assets, Models/Lantern), CC0-1.0, exactly as downloaded. Its four 2048×2048 PNG
-maps are base colour, metal/roughness, normal and emissive. The importer keeps the base colour. It drops the rest,
-which the engine's per-vertex shading has no use for (docs/import.md §2), and warns about the emissive. The source
+maps are base colour, metal/roughness, normal and emissive. The importer keeps the base colour, with the emissive map
+added into it (the glass glows; the engine has no emissive maps). It drops the rest, which the engine's per-vertex
+shading has no use for (docs/import.md §2). The source
 keeps them all, so a later engine that draws them can import them again.
 
 `alia assets` (alia.toml) imports it:

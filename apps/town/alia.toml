@@ -5,3 +5,16 @@ name = "town"
 
 [engine]
 version = ">=0.1, <1"
+
+# The street lamps: the sandbox's outside glTF lantern (pipeline/models/README.md), its nodes a rig, the texture scaled
+# down and compressed (docs/import.md §4)
+[[assets.pack]]
+out = "assets/models.apak"
+glb = ["pipeline/models/*.glb"]
+options = { compress = "etc2", max_size = 512, mipmaps = true, filter = "linear" }
+[assets.pack.files."pipeline/models/lantern.glb"]
+rig = "lantern"
+scale = 0.1
+
+[assets.budget]
+triangles = 3500   # the lantern's glass and frame are 3274 triangles: an outside model, kept as it came
