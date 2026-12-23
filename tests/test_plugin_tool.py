@@ -52,5 +52,18 @@ with tempfile.TemporaryDirectory() as tmp:
         check(False, "a plugin may not take the engine's names")
     except ValueError:
         check(True, "a plugin may not take the engine's names")
+    ok = Path(tmp) / "withpipe"
+    (ok / "alia_wp").mkdir(parents=True)
+    (ok / "alia_wp" / "__init__.py").write_text("")
+    head = '[plugin]\nname = "wp"\npackage = "alia_wp"\nversion = "1"\nengine = ">=0.1"\n'
+    (ok / "plugin.toml").write_text(head + '[pipeline]\nbuild = "pipeline/b.py:build"\n')
+    check(tool.read_manifest(ok)["package"] == "alia_wp",
+          "[pipeline] build (docs/import.md 4.2): fine even without its pipeline/ (a game's copy)")
+    (ok / "plugin.toml").write_text(head + '[pipeline]\nbuild = "pipeline/b.py"\n')
+    try:
+        tool.read_manifest(ok)
+        check(False, "[pipeline] build without :function is refused")
+    except ValueError as err:
+        check("[pipeline] build" in str(err), "[pipeline] build without :function is refused")
 
 sys.exit(1 if failures else 0)

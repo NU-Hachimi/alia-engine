@@ -359,9 +359,22 @@ class GlbMesh:
         return f"GlbMesh({self.name!r}, {self.vertices} vertices, {self.triangles} triangles, {len(self.parts)} parts)"
 
 
+class GlbNode:
+    """A node of the scene, as read_glb(rig=True) gives it: a bone. parent: an earlier node's index or None;
+    offset: from the parent's pivot to this one, in rig space (rest rotations are baked into the meshes, so every
+    bone's axes are the rig's); mesh: the name of its GlbMesh (in this node's frame) or None."""
+
+    def __init__(self, name, parent, offset, mesh):
+        self.name, self.parent, self.offset, self.mesh = name, parent, tuple(offset), mesh
+
+    def __repr__(self):
+        return f"GlbNode({self.name!r}, parent={self.parent}, mesh={self.mesh!r})"
+
+
 class GlbScene:
-    def __init__(self, meshes, materials, images):
+    def __init__(self, meshes, materials, images, nodes=None):
         self.meshes, self.materials, self.images = meshes, materials, images
+        self.nodes = nodes or []  # rig=True: every node of the default scene, parents first
 
     def __repr__(self):
         return f"GlbScene({len(self.meshes)} meshes, {len(self.materials)} materials, {len(self.images)} images)"
@@ -462,11 +475,14 @@ def _accessor(doc, buffers, index, name):
     return out
 
 
-def read_glb(src, merge=True, scale=1.0, warnings=None):
+def read_glb(src, merge=True, scale=1.0, warnings=None, rig=False):
     """A glTF 2.0 file (.glb, or .gltf with its .bin and images next to it; a path or the bytes) -> GlbScene:
     .meshes [GlbMesh] (merge True: the whole default scene as one mesh with every node's transform baked in; False:
     one mesh per node that has one, in world space, named after the node), .materials [GlbMaterial],
-    .images [GlbImage] (PNG / JPEG bytes). Triangles only; positions times `scale`."""
+    .images [GlbImage] (PNG / JPEG bytes). Triangles only; positions times `scale`.
+    rig True (merge isn't looked at): the node hierarchy as bones, .nodes [GlbNode], parents first; each node's mesh
+    is in its own frame: about its pivot (the node's origin), with its whole rotation and scale (its own and its
+    parents') baked in, so the rig's bones need no rest rotation."""
     data, base, name = _source(src)
     doc, buffers = _parse(data, base, name)
     images = []
@@ -561,39 +577,64 @@ def read_glb(src, merge=True, scale=1.0, warnings=None):
     scenes = doc.get("scenes", [])
     roots = scenes[doc.get("scene", 0)]["nodes"] if scenes else [k for k in range(len(doc.get("nodes", [])))
                                                                   if not any(k in n.get("children", []) for n in doc["nodes"])]
-    meshes, merged, used = [], GlbMesh(""), set()
+    meshes, merged, used, nodes = [], GlbMesh(""), set(), []
+    merge = merge and not rig
 
-    def visit(k, parent):
+    def unique_name(k, node):
+        label = node.get("name") or (doc["meshes"][node["mesh"]].get("name") if "mesh" in node else None) or f"node{k}"
+        unique, n = label, 2
+        while unique in used:
+            unique, n = f"{label}.{n}", n + 1
+        used.add(unique)
+        return unique
+
+    def visit(k, parent, parent_index, seen):
+        if k in seen:
+            raise AssetError(f"{name}: node {k} is its own ancestor")
         node = doc["nodes"][k]
         matrix = _mat_mul(parent, _node_matrix(node))
-        if "mesh" in node:
-            if "skin" in node:
-                _warn(warnings, f"{name}: skinning is ignored (node {node.get('name', k)}): the rest pose is imported")
+        if "skin" in node:
+            _warn(warnings, f"{name}: skinning is ignored (node {node.get('name', k)}): the rest pose is imported")
+        index = parent_index
+        if rig:
+            label = unique_name(k, node)
+            pivot = [matrix[12] * scale, matrix[13] * scale, matrix[14] * scale]
+            mesh = None
+            if "mesh" in node:
+                m = GlbMesh(label)
+                primitives(node["mesh"], matrix, m)
+                m._finish()
+                for v in range(m.vertices):
+                    for c in range(3):
+                        m.positions[3 * v + c] -= pivot[c]
+                if m.triangles:
+                    meshes.append(m)
+                    mesh = label
+            base = nodes[parent_index]._pivot if parent_index is not None else [0.0, 0.0, 0.0]
+            nodes.append(GlbNode(label, parent_index, [pivot[c] - base[c] for c in range(3)], mesh))
+            nodes[-1]._pivot = pivot
+            index = len(nodes) - 1
+        elif "mesh" in node:
             if merge:
                 primitives(node["mesh"], matrix, merged)
             else:
-                label = node.get("name") or doc["meshes"][node["mesh"]].get("name") or f"node{k}"
-                unique, n = label, 2
-                while unique in used:
-                    unique, n = f"{label}.{n}", n + 1
-                used.add(unique)
-                m = GlbMesh(unique)
+                m = GlbMesh(unique_name(k, node))
                 primitives(node["mesh"], matrix, m)
                 m._finish()
                 if m.triangles:
                     meshes.append(m)
         for c in node.get("children", []):
-            visit(c, matrix)
+            visit(c, matrix, index, seen | {k})
 
     identity = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
     for r in roots:
-        visit(r, identity)
+        visit(r, identity, None, frozenset())
     if merge and merged.triangles:
         merged._finish()
         meshes = [merged]
     if not meshes:
         raise AssetError(f"{name}: no triangles in its scene")
-    return GlbScene(meshes, materials, images)
+    return GlbScene(meshes, materials, images, nodes)
 
 
 def _det3(m):
@@ -612,12 +653,17 @@ def _nearest(rgb, palette):
 
 
 def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="smooth", scale=1.0, filter=None,
-               mipmaps=False, palette=None, warnings=None, compress=None):
+               mipmaps=False, palette=None, warnings=None, compress=None, rig=None):
     """A glTF 2.0 file's meshes, materials and textures into `writer` (an alia_pack.PackWriter). Returns
-    {"meshes": [...], "materials": [...], "textures": [...]}, the names added:
+    {"meshes": [...], "materials": [...], "textures": [...], "rigs": [...]}, the names added:
 
     - meshes: merge True (props): one mesh named `prefix`; False: "prefix/<node>" for each node with a mesh;
-    - materials "prefix/<material>"; textures "prefix/<image>" (the PNG / JPEG embedded in the file, as it is).
+    - materials "prefix/<material>"; textures "prefix/<image>" (the PNG / JPEG embedded in the file, as it is);
+    - rig: a name (or True: `prefix`): the node hierarchy as a rigid rig (docs/formats.md type 3) of that name, one
+      bone per node (named after it, parents first), its offset the node's translation; each node's rotation and
+      scale are baked into its mesh "prefix/<node>" (about the node's origin), so the bones' axes are the rig's at
+      rest (docs/import.md §4). merge isn't looked at. No colliders, slots, attach points or animations: add those
+      with PackWriter.add_rig yourself from scene.nodes (read_glb(rig=True)) when a game needs them.
 
     prefix: default the file's name without the extension. colors: "vertex" (base colour factor x COLOR_0, smooth
     colours) or "palette" (each triangle snapped to the nearest of `palette`, default the engine's default palette:
@@ -634,8 +680,14 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
     if colors not in ("vertex", "palette") or shading not in ("smooth", "flat", "unlit"):
         raise AssetError("import_glb: colors 'vertex' or 'palette'; shading 'smooth', 'flat' or 'unlit'")
     palette = [tuple(c) for c in (palette or DEFAULT_PALETTE)]
-    scene = read_glb(data if where == "<bytes>" else where, merge=merge, scale=scale, warnings=warnings)
-    names = {"meshes": [], "materials": [], "textures": []}
+    if rig is True:
+        rig = prefix
+    if rig is not None and (not isinstance(rig, str) or not rig):
+        raise AssetError("import_glb: rig is the rig's name (or True: the prefix)")
+    merge = merge and rig is None
+    scene = read_glb(data if where == "<bytes>" else where, merge=merge, scale=scale, warnings=warnings,
+                     rig=rig is not None)
+    names = {"meshes": [], "materials": [], "textures": [], "rigs": []}
     image_names = {}
 
     def texture_name(index, mat):
@@ -724,4 +776,14 @@ def import_glb(writer, src, prefix=None, merge=True, colors="vertex", shading="s
         except alia_pack.PackError as err:
             raise AssetError(f"{where}: {err}") from None
         names["meshes"].append(label)
+    if rig is not None:
+        bones = [{"name": n.name, "parent": scene.nodes[n.parent].name if n.parent is not None else None,
+                  "offset": list(n.offset), "mesh": f"{prefix}/{n.mesh}" if n.mesh else None} for n in scene.nodes]
+        if len(bones) > 65535:
+            raise AssetError(f"{where}: {len(bones)} nodes, at most 65535 bones in a rig")
+        try:
+            writer.add_rig(rig, {"bones": bones})
+        except alia_pack.PackError as err:
+            raise AssetError(f"{where}: {err}") from None
+        names["rigs"].append(rig)
     return names

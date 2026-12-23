@@ -8,8 +8,9 @@
                                  --lang, --fresh ...) to it
     alia test [PYTEST ARGS...]   its tests, against a headless engine, in the simulator's image (acart exec)
     alia exec SCRIPT [ARGS...]   one of its tools (tools/...) there too, with the game and the engine importable
-    alia assets [--check|--force]   build assets/ from pipeline/ sources (glTF, PNG; alia.toml [assets],
-                                 docs/import.md) in the image: what changed; --check fails when they're stale
+    alia assets [--check|--force|--strict]   build assets/ from pipeline/ sources (glTF, PNG; alia.toml [assets],
+                                 docs/import.md) in the image: what changed; --check fails when they're stale and
+                                 reports the budgets; --strict fails when something is over budget
     alia cart [--pc]             the cart: build/cart/ (board) or build/cart-pc/, checked; the board's packed too
     alia install | launch | stop | logs     the cart on the board (the devkit's acart)
     alia setup [--board]         get ready: the engine for this version (and the board's), acart; from a checkout,

@@ -68,6 +68,12 @@ def read_manifest(plugin_dir):
     if not (plugin_dir / p["package"] / "__init__.py").is_file():
         raise ValueError(f"{path}: no package {p['package']}/__init__.py next to it")
     version_ok("0.0.0", p["engine"])  # the spec parses
+    pipeline = doc.get("pipeline")
+    if pipeline is not None:  # the plugin's own asset builder (docs/import.md §4.2)
+        build = pipeline.get("build") if isinstance(pipeline, dict) else None
+        if not isinstance(build, str) or not re.fullmatch(r"[^:]+\.py:[A-Za-z_][A-Za-z0-9_]*", build):
+            raise ValueError(f'{path}: [pipeline] build = "pipeline/x.py:function"')
+        # the file may be missing: a game's copy of a plugin needn't carry its pipeline/ (alia assets checks it)
     return p
 
 

@@ -61,6 +61,21 @@ if not (0, 1) <= tuple(int(p) for p in _ae.__version__.split(".")[:2]) < (1, 0):
 
 `tools/alia_plugin.py check <插件目录>` 检查清单；`add` 在复制前再按 `engine` 对一次卡带的引擎版本（默认是这个仓库的版本，`--engine` 指定别的）。
 
+### 插件自己的资产
+
+插件可以带做好的资产（`<包>/assets/` 里的 `.apak`、`.json`……，随包进卡带，运行时从 `python/<包>/assets/...` 读），也可以带做这些
+资产的原始美术和构建函数：
+
+```
+plugins/tomo/
+  plugin.toml            [pipeline] build = "pipeline/parts_build.py:build"
+  pipeline/              原始美术、构建脚本：不进卡带
+  alia_tomo/assets/      构建函数的产物：提交进插件的仓库，进卡带
+```
+
+插件自己的项目在 `alia.toml` 写 `[assets] plugins = ["tomo"]`，`alia assets` 就跑它的构建函数，产物写进 `alia_tomo/assets/`；
+用这个插件的游戏不写，就只用做好的产物。详见 `import.md` §4.2。
+
 ## 第一方插件
 
 ### tween（`alia_tween`）：补间

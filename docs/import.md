@@ -1,7 +1,7 @@
 # 导入外部美术：glTF、PNG 和 `alia assets`
 
-> **定于 2026-11-04**（Tomo 那边提的，用户确认，分两步）。**I1 已经做了**（main 上，还没发布）；I2 是计划，做的时候按这里来，改了计划就改
-> 这份文档。2026-12-22 改了顺序：I2 排在纹理 T3b–T3d 之后（§5；T3d 已经提到 T3c 前面做了，I2 等 T3c）。
+> **定于 2026-11-04**（Tomo 那边提的，用户确认，分两步）。**I1 和 I2 都做了**（main 上，还没发布；I2 在 2026-12-23）。
+> 2026-12-22 改了顺序：I2 排在纹理 T3b–T3d 之后（§5）。
 
 原则：开发时有原始美术（Blender 文件、导出的 glTF、PNG），卡带里只有做好的资产。这一条以前就成立：`alia cart` 只带 `assets/`，不带
 `pipeline/`（`project.md` §1）。缺的是从美术工具的文件到 `assets/` 的通用一步，原来每个游戏都自己写（Megalith 用自己的 JSON 生成网格）。
@@ -14,7 +14,8 @@
 ```sh
 alia assets            # 只构建变了的（assets/.alia-assets.json 记着每个产物是从什么做的）
 alia assets --force    # 全部重新构建
-alia assets --check    # 在内存里构建、和提交的比：过时了就失败（CI 用）
+alia assets --check    # 在内存里构建、和提交的比：过时了就失败（CI 用）；顺便报告预算（§4.3）
+alia assets --strict   # 超了预算也算失败（可以和 --check 一起用）
 ```
 
 在运行时镜像里跑（和 `alia test`、`alia exec` 一样），美术不用装任何东西。导入工具拷进项目的 `build/tools/`，不进卡带。产物写进 `assets/`，
@@ -25,6 +26,7 @@ alia assets --check    # 在内存里构建、和提交的比：过时了就失�
 ```toml
 [assets]
 build = "pipeline/build.py:build"         # 可选：游戏自己的构建函数 build(ctx)，在资源包之后跑（§3）
+plugins = ["tomo"]                        # 可选：这个项目负责构建哪些插件的资产（§4.2）
 
 [[assets.pack]]                           # 一个资源包；可以有好几个
 out = "assets/props.apak"
@@ -34,11 +36,16 @@ atlas = { ui = ["pipeline/ui/*.png"] }    # 每组：add_atlas，拼成一张纹
 options = { colors = "palette", mipmaps = true }      # 这个包里每个文件的选项（§2）
 [assets.pack.files."pipeline/textures/floor.png"]    # 只给一个文件的
 wrap = "repeat"
+[assets.pack.files."pipeline/models/robot.glb"]
+rig = "robot"                             # 节点层级当 rig（§4.1）
+
+[assets.budget]                           # 可选：预算（§4.3），这里写的是默认值
+triangles = 3000
 ```
 
-- **增量**：每个产物的"钥匙"是它所有输入文件的内容、选项、导入器的版本；钥匙没变、产物也没被手改过，就跳过。`.gltf` 旁边的 `.bin` 和图片也算输入。
+- **增量**：每个产物的"钥匙"是它所有输入文件的内容、选项、导入器的版本（构建函数的产物：它自己的源文件和它的选项也算）；钥匙没变、产物也没被手改过，就跳过。`.gltf` 旁边的 `.bin` 和图片也算输入。
 - **记录文件** `assets/.alia-assets.json`：提交进仓库（只有哈希，内容是确定的），不进卡带。
-- 不认识的键、匹配不到文件的通配符：报错或警告，不会悄悄忽略。
+- 不认识的键（`[assets]`、`[[assets.pack]]`、`[assets.budget]` 里的）、匹配不到文件的通配符：报错或警告，不会悄悄忽略。
 
 ## 2. 导入库：`alia_import`
 
@@ -58,13 +65,15 @@ names = import_glb(w, "pipeline/models/crate.glb",
                    filter=None,           # 纹理过滤；默认用文件里采样器的 magFilter，没有就 nearest
                    mipmaps=False,
                    compress=None,         # "etc2"：纹理压成 ETC2 存（图片要是 PNG；docs/textures.md T3c）
+                   rig=None,              # "名字"（或 True：用 prefix）：节点层级当刚体 rig（§4.1）；这时不看 merge
                    warnings=[])           # 没带过来的东西（下表）记在这里
-# -> {"meshes": [...], "materials": [...], "textures": [...]}
+# -> {"meshes": [...], "materials": [...], "textures": [...], "rigs": [...]}
 add_png(w, "pipeline/textures/wood.png", wrap="repeat")       # 一个纹理，名字是文件名（PackWriter.add_texture）；compress="etc2" 压缩
 add_atlas(w, "ui", {"heart": "pipeline/ui/heart.png"}, padding=None, filter="nearest", mipmaps=False)  # 图集（T3b）；compress 同上
 
 width, height, rgba = read_png("pipeline/parts/eyes.png")     # 像素（RGBA，从上往下）：自己在 CPU 上合成的时候
 scene = read_glb("pipeline/hair/bob.glb", merge=True, scale=1) # GlbScene：.meshes（数组）、.materials、.images
+scene = read_glb("pipeline/robot.glb", rig=True)              # 再加 .nodes：GlbNode(name, parent, offset, mesh)，父节点在前
 ```
 
 **坐标不用转**：glTF 和引擎都是右手系、+Y 向上、模型正面朝 +Z（`kit.aim` 让 +Z 指向目标），单位都是米。
@@ -105,16 +114,73 @@ def build(ctx):
 True：写入只比较、不落盘；所以只通过 `ctx.write` / `write_pack` 写）、`writer()`、`write()`、`write_pack()`、`stale()`、`warn()`，
 和导入库的四个函数。
 
-## 4. I2（计划）
+## 4. I2：节点层级当 rig、插件的构建函数、预算
 
-- **节点层级当刚体 rig**：`import_glb(..., rig="名字")`：节点是骨骼，偏移是节点的平移。rig 格式（`formats.md` 类型 3）没有骨骼的静止旋转和缩放，
-  所以每个节点的旋转、缩放烘焙进它的网格，子节点按父节点的旋转摆好。glTF 动画先不做（Tomo 不需要；以后要的话：重采样成固定帧率的
-  Ry·Rx·Rz 角度）。
-- **插件的构建函数**：`plugin.toml` 的 `[pipeline] build = "pipeline/x.py:build"`（插件目录里的路径，`alia cart` 不拷 `pipeline/`）。
-  在**插件自己的项目**里跑 `alia assets`：`ctx.out` 是插件包里的 `assets/`（`<插件目录>/<包>/assets`），产物在插件的仓库里预先做好、提交。
-  在**用这个插件的游戏**里：跳过插件的构建函数，它预先做好的资产照常跟着插件拷进卡带（游戏的机器上可能根本没有插件的源文件）。以后要按游戏构建的，加一个开关。
-- **预算检查**（`--check` 时报告；`--strict` 时超了算失败）：每个网格的三角形（默认 3000）、顶点接近 65535、单张纹理超过 1024、每个包和整个
-  `assets/` 的纹理显存（RGBA8 + mipmap，ETC2 以后按它的大小算）对 64 MB；`[assets.budget]` 里改上限。
+### 4.1 节点层级当刚体 rig
+
+```python
+names = import_glb(w, "pipeline/robot.glb", prefix="robot", rig="robot")
+# names["rigs"] == ["robot"]；网格 "robot/<节点>"，每个带网格的节点一个
+a = e.load_assets("assets/robot.apak")
+bot = w.spawn_rig(a.rigs["robot"], position=(0, 0, 0))     # 静止时和 merge=True 导入的整块网格画出来一模一样
+bot.bone("arm").yaw = 0.5                                  # 骨骼是普通物体；节点名就是骨骼名
+```
+
+- **每个节点一块骨骼**（默认场景里的全部节点，父节点在前），名字是节点名（没名字用网格名或 `node<k>`，重名的加 `.2`、`.3`）。没网格的
+  节点（Blender 的空物体）也是骨骼：当转轴、当挂东西的位置（`bone("hand").world_position`）。
+- **偏移**是节点的原点相对父节点原点的位置，在 rig 坐标系里。rig 格式（`formats.md` 类型 3）的骨骼没有静止旋转和缩放，所以**每个节点的
+  旋转、缩放（连同父节点的）烘焙进它自己的网格**，绕节点原点。结果：每块骨骼静止时的轴就是 rig 的轴，动画的角度（Ry·Rx·Rz，度）
+  绕节点原点、沿 rig 的轴转。在 Blender 里把转轴（物体原点）放在关节上。
+- 不带过来：碰撞体、部件槽、挂点、动画（没有 glTF 动画，以后要的话重采样成固定帧率的角度）。要的时候自己从 `read_glb(rig=True).nodes`
+  拼 `PackWriter.add_rig()` 的字典（和 Megalith 的 rig JSON 一样的结构），网格照样用 `import_glb` 导入。
+- `alia assets` 里是选项 `rig = "名字"`（一般写在 `[assets.pack.files."<glb>"]` 里，给一个文件）。
+
+### 4.2 插件的构建函数
+
+插件带自己的原始美术和构建函数（Tomo 的脸部件、头发），产物预先做好、提交进插件的包里，跟着插件进卡带：
+
+```toml
+# plugins/tomo/plugin.toml
+[pipeline]
+build = "pipeline/parts_build.py:build"   # 插件目录里的路径；alia cart 只拷包，不拷 pipeline/
+options = { size = 256 }                  # 可选：给 ctx.options
+
+# 插件自己的项目（插件的仓库，比如 tomo-atelier）的 alia.toml
+[assets]
+plugins = ["tomo"]                        # plugins/tomo（或者项目里的一个路径）
+```
+
+- `alia assets` 在游戏自己的构建函数之后，按 `[assets] plugins` 的顺序跑每个插件的 `build(ctx)`。`ctx.out` 是插件包里的 `assets/`
+  （`<插件目录>/<包>/assets`），`ctx.sources` 是 `<插件目录>/pipeline`，`ctx.options` 是 `[pipeline.options]`，`ctx.plugin` 是插件
+  目录；`ctx.root` 还是项目（`stale()` 的输入按项目算），记录还在项目的 `assets/.alia-assets.json` 里。其余和 §3 一样。
+- **用这个插件的游戏不写 `[assets] plugins`**，就不跑插件的构建函数，插件预先做好的资产照常跟着插件进卡带（游戏的机器上可能根本没有
+  插件的源文件，或者有也不该重做）。这一点和原计划不同：原来想自动认出"插件自己的项目"，但插件可能是复制进来的、也可能是 git
+  submodule，认不准，所以改成项目明说。
+- 运行时插件从 `content/python/<包>/assets/` 读，比如 `e.load_assets("python/alia_tomo/assets/hair.apak")`（相对路径从卡带的
+  `content/` 算）；包里的 `.py` 也可以用 `os.path.dirname(__file__)`。
+
+### 4.3 预算
+
+`alia assets` 最后把 `assets/` 和这个项目构建的插件 `assets/` 里所有 `.apak` 数一遍（`--check` 时数内存里做出来的）：
+
+```
+budget assets/robot.apak: 3 meshes (most triangles: robot/arm 12), 1 textures 0.0 MB, 1 rigs
+budget texture memory, all packs: 0.0 MB of 64 MB
+warning: over budget: assets/props.apak: mesh rock: 4100 triangles (budget 3000)
+```
+
+| `[assets.budget]` | 默认 | 数的是 |
+|---|---|---|
+| `triangles` | 3000 | 每个网格的三角形 |
+| `vertices` | 60000 | 每个网格的顶点（格式的上限是 65535） |
+| `texture_side` | 1024 | 每张纹理的长边 |
+| `pack_texture_mb` | 64 | 一个包的纹理显存 |
+| `texture_mb` | 64 | 所有包的纹理显存加起来 |
+
+- 纹理显存和引擎加载后的 `Texture.gpu_bytes` 一样：PNG / JPEG 按 RGBA8 算（mipmap 多三分之一，长边超过 2048 先按引擎的缩小），
+  ETC2 按存的块算（T3c）。`alia_assets.pack_stats(bytes)` 给一个包的数字（工具、测试用）。
+- 每行报告在 `--check` 时打印；超了的每次都打印成警告；`--strict` 时超了算失败（CI 用 `alia assets --check --strict`）。
+- 预算是提醒，不是引擎的限制：引擎照样加载超了的资产。
 
 ## 5. 顺序
 
@@ -122,7 +188,7 @@ True：写入只比较、不落盘；所以只通过 `ctx.write` / `write_pack` 
 |---|---|
 | I1 ✅ | `alia_import`（`read_png`、`read_glb`、`import_glb`、`add_png`）、`alia assets [--check|--force]`、游戏的构建函数 |
 | 纹理 | T3b ✅（图集）、T3d ✅（公告板、HD-2D 精灵）、T3c ✅（ETC2，`alia assets` 的 `compress = "etc2"`），`docs/textures.md` |
-| I2 | 节点层级当 rig、插件的构建函数、预算检查 |
+| I2 ✅ | 节点层级当 rig（`import_glb(rig=)`）、插件的构建函数（`[pipeline] build`、`[assets] plugins`）、预算（`[assets.budget]`、`--strict`） |
 
 导入和纹理是两条线：导入大部分是几何（三角形、变换、绕序、颜色、UV）和结构（节点层级 → rig），只有材质的那一块（glTF 的
 baseColor、alpha、unlit、emissive → 引擎的材质）和纹理有关。I2 放在最后（2026-12-22 定）：它的三件事都不归纹理，图集和 ETC2 也

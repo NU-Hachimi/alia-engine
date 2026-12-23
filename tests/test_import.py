@@ -1,6 +1,7 @@
 """Importing art (docs/import.md, I1): read_png for every PNG kind, read_glb (node transforms, mirrored nodes,
 normalized colours, .gltf with files next to it, what's refused), import_glb into packs that the engine draws right,
-and `alia assets` (incremental, --check, --force, the game's builder)."""
+and `alia assets` (incremental, --check, --force, the game's builder). I2: the node hierarchy as a rig (drawn the same
+as the merged mesh), a plugin's builder ([assets] plugins, plugin.toml [pipeline] build) and the budgets."""
 
 import json
 import math
@@ -245,7 +246,7 @@ warn = []
 out = import_glb(w, GLB, prefix="crate", merge=False, warnings=warn)
 check(out == {"meshes": ["crate/crate", "crate/lid", "crate/mirror"],
               "materials": ["crate/picture", "crate/glass", "crate/glow", "crate/leaf"],
-              "textures": ["crate/quad4", "crate/leaf"]}, f"import_glb: what it added, by prefix ({out})")
+              "textures": ["crate/quad4", "crate/leaf"], "rigs": []}, f"import_glb: what it added, by prefix ({out})")
 check(any("emissive" in x for x in warn), f"what isn't carried over is warned about ({len(warn)} warnings)")
 data = w.bytes()
 w2 = PackWriter()
@@ -259,6 +260,51 @@ n = 70000
 big.node(mesh=big.mesh([{"attributes": {"POSITION": big.accessor([0.0] * (3 * n), 5126, "VEC3")},
                          "indices": big.accessor(list(range(n - n % 3)), 5125, "SCALAR")}]))
 check(raises(lambda: import_glb(PackWriter(), big.glb(), prefix="big"), "65535"), "over 65535 vertices: an error naming it")
+
+
+# ---- I2: the node hierarchy as a rigid rig ------------------------------------------------------------------------
+BOX_P = [0.2, 0.2, 0.2, -0.2, 0.2, 0.2, -0.2, -0.2, 0.2, 0.2, -0.2, 0.2,
+         0.2, 0.2, -0.2, -0.2, 0.2, -0.2, -0.2, -0.2, -0.2, 0.2, -0.2, -0.2]
+BOX_I = [0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 4, 5, 1, 4, 1, 0, 3, 2, 6, 3, 6, 7]
+q90y = [0, math.sin(math.pi / 4), 0, math.cos(math.pi / 4)]   # +X -> -Z
+rg = Gltf()
+red = rg.material(name="red", pbrMetallicRoughness={"baseColorFactor": [1, 0.05, 0.05, 1]})
+blue = rg.material(name="blue", pbrMetallicRoughness={"baseColorFactor": [0.05, 0.1, 1, 1]})
+box_red, box_blue = rg.mesh([rg.prim(BOX_P, BOX_I, red)]), rg.mesh([rg.prim(BOX_P, BOX_I, blue)])
+hand = rg.node(root=False, name="hand", translation=[0.5, 0, 0])
+arm = rg.node(root=False, name="arm", mesh=box_blue, translation=[1, 0, 0], scale=[2, 1, 1], children=[hand])
+rg.node(name="body", mesh=box_red, translation=[0, 1, 0], rotation=q90y, children=[arm])
+mirror = rg.node(name="body", mesh=box_red, translation=[0, 0, 3], scale=[-1, 1, 1])   # same name: made unique
+RIG_GLB = rg.glb()
+
+near3 = lambda a, b: all(abs(x - y) < 1e-5 for x, y in zip(a, b))
+rs = read_glb(RIG_GLB, rig=True)
+check([n.name for n in rs.nodes] == ["body", "arm", "hand", "body.2"] and [n.parent for n in rs.nodes] == [None, 0, 1, None],
+      f"rig=True: every node a bone, parents first, names made unique ({rs.nodes})")
+check(near3(rs.nodes[0].offset, (0, 1, 0)) and near3(rs.nodes[1].offset, (0, 0, -1)) and near3(rs.nodes[2].offset, (0, 0, -1)),
+      f"offsets: the pivots' differences in rig space, parents' rotation and scale applied "
+      f"({[n.offset for n in rs.nodes[:3]]})")
+check(rs.nodes[2].mesh is None and [m.name for m in rs.meshes] == ["body", "arm", "body.2"],
+      "an empty node is a bone without a mesh")
+armm = rs.meshes[1]
+xs = [armm.positions[3 * v] for v in range(armm.vertices)]
+zs = [armm.positions[3 * v + 2] for v in range(armm.vertices)]
+check(abs(min(zs) + 0.4) < 1e-5 and abs(max(zs) - 0.4) < 1e-5 and abs(max(xs) - 0.2) < 1e-5,
+      f"a bone's mesh: its rotation and scale (x 2, then turned to -z) baked in, about its pivot "
+      f"(x ..{max(xs):.3f}, z {min(zs):.3f}..{max(zs):.3f})")
+check(read_glb(RIG_GLB, rig=True, scale=0.5).nodes[1].offset[2] == -0.5, "rig offsets times scale")
+
+w = PackWriter()
+out = import_glb(w, RIG_GLB, prefix="r", rig="robot")
+check(out["rigs"] == ["robot"] and out["meshes"] == ["r/body", "r/arm", "r/body.2"],
+      f"import_glb(rig=...): the rig and one mesh per node with a mesh ({out['rigs']} {out['meshes']})")
+check(import_glb(PackWriter(), RIG_GLB, prefix="r", rig=True)["rigs"] == ["r"], "rig=True: named after the prefix")
+check(raises(lambda: import_glb(PackWriter(), RIG_GLB, prefix="r", rig=3), "rig"), "rig must be a name")
+check(import_glb(PackWriter(), RIG_GLB, prefix="r")["rigs"] == [], "no rig unless asked")
+RIG_PACK = w.bytes()
+looped = Gltf()
+looped.node(name="a", mesh=looped.mesh([looped.prim(QUAD_P, QUAD_I)]), children=[0])
+check(raises(lambda: read_glb(looped.glb(), rig=True), "ancestor"), "a node that is its own ancestor: an error")
 
 # ---- in the engine ------------------------------------------------------------------------------------------------
 try:
@@ -311,6 +357,35 @@ if ae is not None:
     import_glb(wq, one.glb(), prefix="q", colors="palette")
     c = shot(e.load_assets(wq.bytes()).meshes["q"], at(0, 0, 2))(320, 180)
     check(near(c, (170, 210, 240), 3), f"colors='palette': snapped to the nearest palette colour (sky) ({c})")
+
+    # I2: the rig spawned at rest draws exactly what the merged import draws
+    merged_pack = PackWriter()
+    import_glb(merged_pack, RIG_GLB, prefix="m")
+    am, ar = e.load_assets(merged_pack.bytes()), e.load_assets(RIG_PACK)
+    check(sorted(ar.rigs) == ["robot"], "the rig loads from the pack, with its meshes")
+    e.frame.eye, e.frame.pitch = (3.0, 2.5, 4.5), -0.35
+    e.frame.yaw = math.atan2(-3.0, -3.0)
+    world = e.world
+
+    def world_shot():
+        for _ in range(2):
+            e.poll()
+            e.end_frame()
+        path = os.path.join(tmp, "w.png")
+        e.screenshot(path, scene_only=True)
+        return open(path, "rb").read()
+
+    node = world.spawn(am.meshes["m"], position=(0, 0, 0))
+    want = world_shot()
+    node.destroy()
+    robot = world.spawn_rig(ar.rigs["robot"], position=(0, 0, 0))
+    got = world_shot()
+    check(got == want, "a spawned rig at rest draws the same pixels as the merged mesh (rotations and scale baked)")
+    hand_at = robot.bone("hand").world_position
+    check(near3(hand_at, (0, 1, -2)), f"the empty node's bone sits where glTF puts the node ({hand_at})")
+    robot.bone("arm").yaw = 0.5
+    check(not near3(robot.bone("hand").world_position, hand_at), "turning a bone moves its children")
+    robot.destroy()
 
 # ---- alia assets --------------------------------------------------------------------------------------------------
 with tempfile.TemporaryDirectory() as root:
@@ -368,5 +443,104 @@ wrap = "repeat"
     with open(os.path.join(root, "alia.toml"), "a") as f:
         f.write('bogus = 1\n')
     check(run() == 1, "an unknown key in [[assets.pack]] is an error")
+
+# ---- alia assets: rig option, a plugin's builder, budgets -------------------------------------------------------
+with tempfile.TemporaryDirectory() as root:
+    for d in ("pipeline/models", "pipeline/textures", "plugins/face/pipeline", "plugins/face/alia_face"):
+        os.makedirs(os.path.join(root, d))
+    with open(os.path.join(root, "pipeline", "models", "robot.glb"), "wb") as f:
+        f.write(RIG_GLB)
+    with open(os.path.join(root, "pipeline", "textures", "floor.png"), "wb") as f:
+        f.write(QUAD4)
+    with open(os.path.join(root, "plugins", "face", "plugin.toml"), "w") as f:
+        f.write('[plugin]\nname = "face"\npackage = "alia_face"\nversion = "0.1.0"\nengine = ">=0.1"\n'
+                '[pipeline]\nbuild = "pipeline/parts.py:build"\noptions = { size = 7 }\n')
+    with open(os.path.join(root, "plugins", "face", "pipeline", "parts.py"), "w") as f:
+        f.write('''
+import os
+def build(ctx):
+    assert ctx.plugin and ctx.sources.endswith(os.path.join("face", "pipeline")), ctx.sources
+    if ctx.stale(["plugins/face/pipeline/parts.py"], ["parts.json"]):
+        ctx.write("parts.json", '{"size": %d}' % ctx.options["size"])
+        p = ctx.writer()
+        ctx.add_png(p, f"{ctx.root}/pipeline/textures/floor.png", name="eye")
+        ctx.write_pack("eyes.apak", p)
+''')
+    toml = '''[game]
+name = "t"
+[assets]
+plugins = ["face"]
+[[assets.pack]]
+out = "assets/robot.apak"
+glb = ["pipeline/models/*.glb"]
+options = { rig = "robot", compress = "etc2" }
+png = ["pipeline/textures/*.png"]
+'''
+    with open(os.path.join(root, "alia.toml"), "w") as f:
+        f.write(toml)
+    run = lambda *args: alia_assets.main(["--root", root, *args])
+    check(run() == 0, "alia assets with a rig option and a plugin's builder")
+    entries = alia_pack.read(open(os.path.join(root, "assets", "robot.apak"), "rb").read())
+    check((alia_pack.RIG, "robot") in entries, "rig = \"robot\" in a pack's options: the glb's rig is in the pack")
+    plugin_out = os.path.join(root, "plugins", "face", "alia_face", "assets")
+    check(json.load(open(os.path.join(plugin_out, "parts.json"))) == {"size": 7}
+          and os.path.isfile(os.path.join(plugin_out, "eyes.apak")),
+          "a plugin's builder writes into its package's assets/, with its [pipeline.options]")
+    stamp = json.load(open(os.path.join(root, "assets", ".alia-assets.json")))["outputs"]
+    check("plugins/face/alia_face/assets/parts.json" in stamp, "the plugin's outputs are in the project's stamp file")
+    check(run("--check") == 0, "--check: the plugin's outputs are up to date too")
+    plugin_toml = open(os.path.join(root, "plugins", "face", "plugin.toml")).read()
+    with open(os.path.join(root, "plugins", "face", "plugin.toml"), "w") as f:
+        f.write(plugin_toml.replace("size = 7", "size = 8"))
+    check(run("--check") == 1, "--check: the plugin's options changed, its output is stale")
+    check(run() == 0 and json.load(open(os.path.join(plugin_out, "parts.json"))) == {"size": 8},
+          "... and alia assets makes it again (options are part of a builder's key)")
+    with open(os.path.join(root, "alia.toml"), "w") as f:
+        f.write(toml.replace('plugins = ["face"]\n', ""))
+    os.remove(os.path.join(plugin_out, "parts.json"))
+    check(run() == 0 and not os.path.exists(os.path.join(plugin_out, "parts.json")),
+          "a project that doesn't list the plugin in [assets] plugins doesn't run its builder (a game using it)")
+    with open(os.path.join(root, "alia.toml"), "w") as f:
+        f.write(toml.replace('"face"', '"nope"'))
+    check(run() == 1, "[assets] plugins naming no plugin of the project: an error")
+    with open(os.path.join(root, "plugins", "face", "plugin.toml"), "w") as f:
+        f.write('[plugin]\nname = "face"\npackage = "alia_face"\n')
+    with open(os.path.join(root, "alia.toml"), "w") as f:
+        f.write(toml)
+    check(run() == 1, "a listed plugin without [pipeline] build: an error")
+    with open(os.path.join(root, "alia.toml"), "w") as f:
+        f.write(toml.replace('plugins = ["face"]\n', "frobnicate = 1\n"))
+    check(run() == 1, "an unknown key in [assets]: an error")
+
+    # budgets: the counts, the report under --check, --strict
+    with open(os.path.join(root, "alia.toml"), "w") as f:
+        f.write(toml.replace('plugins = ["face"]\n', ""))
+    b = alia_assets.Builder(root, check=True).run()
+    stats = alia_assets.pack_stats(open(os.path.join(root, "assets", "robot.apak"), "rb").read())
+    tris = {m["name"]: m["triangles"] for m in stats["meshes"]}
+    check(tris == {"robot/body": 12, "robot/arm": 12, "robot/body.2": 12} and stats["rigs"] == 1,
+          f"pack_stats: each mesh's triangles, the rigs ({tris})")
+    floor = [t for t in stats["textures"] if t["name"] == "floor"][0]
+    check(floor["format"] == "etc2" and floor["gpu_bytes"] == 8, f"an ETC2 texture counts its blocks ({floor})")
+    check(any("texture memory, all packs" in line for line in b.budget_lines) and not b.over,
+          f"within budget: a report, nothing over ({b.budget_lines})")
+    with open(os.path.join(root, "alia.toml"), "w") as f:
+        f.write(toml.replace('plugins = ["face"]\n', "") + "[assets.budget]\ntriangles = 10\ntexture_side = 1\n")
+    b = alia_assets.Builder(root, check=True).run()
+    check(len(b.over) == 4 and all("budget" in o for o in b.over),
+          f"over budget: three meshes over 10 triangles, a texture over 1 a side ({b.over})")
+    check(run("--check") == 0 and run("--check", "--strict") == 1, "over budget: a warning, a failure with --strict")
+    with open(os.path.join(root, "alia.toml"), "a") as f:
+        f.write("tris = 1\n")
+    check(run() == 1, "an unknown key in [assets.budget]: an error")
+    big = PackWriter()
+    big.add_texture("big", rgba_png(4096, 8, lambda x, y: (1, 2, 3, 255)), mipmaps=True)
+    t = alia_assets.pack_stats(big.bytes())["textures"][0]
+    check(t["gpu_bytes"] == 2048 * 4 * 4 * 4 // 3, f"a PNG counts as RGBA8 (+1/3 mipmaps), over 2048 shrunk ({t})")
+    if ae is not None:
+        a = e.load_assets(big.bytes())
+        check(a.textures["big"].gpu_bytes == t["gpu_bytes"], "... the same as the engine's Texture.gpu_bytes")
+        a = e.load_assets(open(os.path.join(root, "assets", "robot.apak"), "rb").read())
+        check(a.textures["floor"].gpu_bytes == floor["gpu_bytes"], "ETC2: the same as the engine's Texture.gpu_bytes")
 
 sys.exit(1 if failures else 0)

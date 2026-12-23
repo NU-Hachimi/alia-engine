@@ -187,4 +187,4 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 每一步都在 main 上，只加不改；发布时（和其他库一起）写进 api.md。
 
 导入外部美术（glTF、PNG、`alia assets`）是另一条线，见 `docs/import.md`：I1 已经做了，T3b 的图集和 T3c 的 ETC2 都接在它的
-`alia assets` 上；I2（节点层级、插件构建、预算）排在最后、T3c 之后（2026-12-22 定），因为预算要按 ETC2 的真实大小算：`tex.gpu_bytes` 就是那个大小。
+`alia assets` 上；I2（节点层级、插件构建、预算）排在最后、T3c 之后（2026-12-22 定），因为预算要按 ETC2 的真实大小算：`tex.gpu_bytes` 就是那个大小。I2 已经做了（2026-12-23，`import.md` §4），预算按的就是这个大小。
