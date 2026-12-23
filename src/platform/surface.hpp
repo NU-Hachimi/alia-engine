@@ -43,10 +43,12 @@ public:
         static const InputState none;
         return none;
     }
-    // Rumble the gamepad: low and high frequency motors 0..1 for `ms`. False when there is
-    // nothing to rumble (headless, no gamepad, or a gamepad without motors: Alia Pad until the
-    // motor hardware arrives; the Alia Pad cart docs).
+    // Rumble the gamepad: low and high frequency motors 0..1 for `ms` (0: stop), replacing the last call. False when
+    // there is nothing to rumble (headless, no gamepad, a gamepad without motors). The engine's runtime::Rumble decides
+    // what to send when (rumble.hpp).
     virtual bool rumble(float low, float high, int ms) { (void)low, (void)high, (void)ms; return false; }
+    // Whether the open gamepad has motors (SDL's rumble capability: FF_RUMBLE on Linux).
+    virtual bool can_rumble() const { return false; }
     // The open gamepad's evdev node (/dev/input/eventN), to find its motion sensors (motion.hpp); "" for none.
     virtual std::string gamepad_path() const { return {}; }
     virtual void present() = 0;

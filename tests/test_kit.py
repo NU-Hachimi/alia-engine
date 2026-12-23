@@ -237,6 +237,18 @@ mo2 = e.motion
 mo2.enabled = True
 mo2.feed((0.0, G, 0.0), (0.0, 1.0, 0.0), 0.01)
 check(abs(kit.GyroAim().update(mo2)[0] - 0.01) < 1e-6, "GyroAim: on the engine's motion (fed)")
+
+# rumble presets: steps e.rumble_pattern takes (each at least 60 ms, strengths 0..1)
+for name, steps in (("tap", kit.rumble_tap()), ("hit", kit.rumble_hit()), ("explosion", kit.rumble_explosion()),
+                    ("heartbeat", kit.rumble_heartbeat(bpm=200)), ("heartbeat slow", kit.rumble_heartbeat(bpm=40))):
+    ok = steps and all(ms >= 60 and 0 <= lo <= 1 and 0 <= hi <= 1 for lo, hi, ms in steps)
+    e.rumble_pattern(steps, loop=name.startswith("heartbeat"))
+    check(ok, f"kit.rumble_{name.split()[0]}: valid steps, the engine takes them ({len(steps)} steps)")
+check(abs(sum(ms for _, _, ms in kit.rumble_heartbeat(bpm=60)) - 1000) <= 1, "rumble_heartbeat(60): one beat a second")
+ex = kit.rumble_explosion(seconds=0.8)
+check(abs(sum(ms for _, _, ms in ex) - 800) <= 80 and ex[0][0] > ex[-1][0] and ex[0][1] > ex[-1][1], "rumble_explosion dies away")
+check(kit.rumble_hit(0.5)[0][0] == 0.5, "rumble_hit(strength)")
+e.rumble(0, 0, 0)
 e.close()
 
 sys.exit(1 if failures else 0)

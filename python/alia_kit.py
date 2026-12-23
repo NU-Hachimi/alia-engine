@@ -14,7 +14,8 @@ import math
 from array import array
 
 __all__ = ["FollowCamera", "FlyCamera", "FirstPersonCamera", "stick_to_world", "Tilt", "GyroAim", "GroundMover",
-           "sprite", "frames", "Flipbook", "glow_texture", "Smoothed", "Gaze",
+           "sprite", "frames", "Flipbook", "glow_texture",
+           "rumble_tap", "rumble_hit", "rumble_explosion", "rumble_heartbeat", "Smoothed", "Gaze",
            "world_to_screen", "text_width", "say", "centred", "Pool",
            "box", "sphere", "cylinder", "plane", "hills", "Terrain", "environment", "ENVIRONMENTS",
            "wrap_angle", "angle_between", "turn_towards", "aim", "yaw_to", "forward", "right",
@@ -672,6 +673,38 @@ def frames(regions, prefix):
         if name.startswith(prefix) and rest.isdigit():
             found.append((int(rest), rect))
     return [rect for _, rect in sorted(found)]
+
+
+# ---- rumble patterns: steps for e.rumble_pattern (docs/api.md §7) -----------------------------------------------
+# (low, high, ms): low is the left motor (strong), high the right (weak); each step at least 60 ms. The Alia Pad's
+# system already starts any non-zero strength at 25% (its coin motors barely turn below that): 0 is still, small
+# values are faint but felt.
+
+def rumble_tap(strength=0.5):
+    """A short tick on the right motor: menus, pickups, a footstep."""
+    return [(0.0, strength, 60)]
+
+
+def rumble_hit(strength=1.0):
+    """Being hit: a hard jolt on both motors that dies away in a quarter of a second."""
+    s = strength
+    return [(s, 0.6 * s, 80), (0.5 * s, 0.25 * s, 80), (0.2 * s, 0.0, 60)]
+
+
+def rumble_explosion(strength=1.0, seconds=0.8):
+    """A blast: both motors at once, the low one rolling on after the high one has stopped."""
+    n = max(1, round(seconds * 1000 / 80))
+    out = []
+    for k in range(n):
+        left = 1.0 - k / n
+        out.append((strength * left ** 1.5, strength * 0.6 * left ** 4, 80))
+    return out
+
+
+def rumble_heartbeat(bpm=70, strength=0.8):
+    """One heartbeat (lub-dub) on the left motor, then the rest of the beat still: play it with loop=True."""
+    beat = 60000 / max(bpm, 20)
+    return [(strength, 0.0, 80), (0.0, 0.0, 120), (0.6 * strength, 0.0, 80), (0.0, 0.0, max(60, round(beat - 280)))]
 
 
 def glow_texture(e, size=32, softness=1.0):

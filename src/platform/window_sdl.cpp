@@ -93,7 +93,7 @@ public:
                 if (!pad_) {
                     pad_ = SDL_OpenGamepad(e.gdevice.which);
                     if (pad_) {
-                        ALIA_INFO("gamepad: %s", SDL_GetGamepadName(pad_));
+                        ALIA_INFO("gamepad: %s%s", SDL_GetGamepadName(pad_), can_rumble() ? " (rumble)" : "");
                         if (log_input_) {
                             char* mapping = SDL_GetGamepadMapping(pad_);
                             ALIA_INFO("gamepad mapping: %s", mapping ? mapping : "(none)");
@@ -128,7 +128,11 @@ public:
     bool rumble(float low, float high, int ms) override {
         if (!pad_) return false;
         auto level = [](float v) { return Uint16(std::clamp(v, 0.0f, 1.0f) * 65535.0f); };
-        return SDL_RumbleGamepad(pad_, level(low), level(high), Uint32(std::max(ms, 0)));
+        return SDL_RumbleGamepad(pad_, level(low), level(high), Uint32(std::clamp(ms, 0, 65535)));
+    }
+
+    bool can_rumble() const override {
+        return pad_ && SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad_), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
     }
 
     std::string gamepad_path() const override {

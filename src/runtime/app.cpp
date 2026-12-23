@@ -222,7 +222,7 @@ void run_open(Engine& e, Game& game, const RunOptions& opt) {
         // max_steps steps.
         const double gap = t - last;
         if (simulated) acc += step;
-        else if (gap > kPauseGap) dropped++;
+        else if (gap > kPauseGap) dropped++, e.rumble_resync();  // the system stopped the motors meanwhile
         else acc += std::min(gap, step * opt.max_steps), dropped += gap > step * opt.max_steps;
         last = t;
 

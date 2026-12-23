@@ -24,6 +24,7 @@
 #include "runtime/actions.hpp"
 #include "runtime/lens.hpp"
 #include "runtime/motion.hpp"
+#include "runtime/rumble.hpp"
 #include "platform/surface.hpp"
 #include "render/final_pass.hpp"
 #include "render/handheld.hpp"
@@ -79,8 +80,15 @@ public:
     uint32_t load_sound(const std::vector<uint8_t>& wav, std::string* error);
     // Named actions bound to buttons and sticks (actions.hpp); read them against input().
     ActionMap& actions() { return actions_; }
-    // The gamepad's motors (low, high 0..1) for ms; false when it can't (see platform::Surface).
-    bool rumble(float low, float high, int ms) { return surface_ && surface_->rumble(low, high, ms); }
+    // The gamepad's motors (rumble.hpp, docs/api.md §7): low, high 0..1 for ms from now (0: stop), or a pattern of
+    // steps, replacing what was playing; poll() sends what's due. They return can_rumble() (the pattern false on bad
+    // steps, with error). close() stops the motors; rumble_resync() after the cart was frozen.
+    bool rumble(float low, float high, int ms);
+    bool rumble_pattern(std::vector<Rumble::Step> steps, bool loop, std::string* error);
+    Rumble& rumble_state() { return rumble_; }
+    std::array<float, 2> rumble_level() const;
+    void rumble_resync() { rumble_.resync(); }
+    bool can_rumble() const { return surface_ && surface_->can_rumble(); }
     const platform::InputState& input() const { return input_; }
     // The gamepad's motion sensors (motion.hpp), off until enabled; samples taken in poll(), per logic step.
     Motion& motion() { return motion_; }
@@ -207,6 +215,8 @@ private:
     float alpha_ = 1.0f;
     platform::InputState input_;
     Motion motion_;
+    Rumble rumble_;
+    void pump_rumble();
     Lens lens_;
     struct Tex {
         TextureInfo info;

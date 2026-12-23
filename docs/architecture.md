@@ -138,7 +138,7 @@ E1 的 Megalith 是在这些层出现之前写的。E3a 以后它的 `main.py` �
 | 输入 | L1 用 SDL3 的 Gamepad API 读系统提供的手柄。按键按位置命名（South、East……；Alia Pad 上 A = East、B = South）。体感（2026-12-22）：系统的运动设备和手柄按 phys 配对（SDL 只按 uniq 配，虚拟设备设不了），引擎自己读 evdev（`src/platform/motion.hpp`，后台线程），按逻辑步给出 `e.motion`（`api.md` §7）。PC 上键盘映射成手柄 |
 | `.acart` 卡带 | **不做启动器 `alia-run`**（§5 第 9 项）：读清单、挂载、沙箱、环境变量、生命周期都是系统的事。Python 游戏就是 `runtime.type = "python"` 的卡带，`entry = "main.py"`，由系统的 python3 运行；引擎是扩展模块 `alia_engine`（`.so`，不链接 libpython），随卡带放在 `content/python/`，版本跟着游戏走。卡带格式（`cart.toml`、`content/`、`content/python/`）和系统给的环境变量（`ALIA_CART_DIR`、`ALIA_SAVE_DIR`、`ALIA_SAVE_QUOTA_KB`、`ALIA_LANG`、`XDG_CACHE_HOME`）见 Alia Pad 的卡带文档。L4 的 VFS 不用自己挂载 `.acart`，只读 `$ALIA_CART_DIR`；引擎不能依赖主机路径和继承的环境变量。系统在沙箱里运行卡带，引擎不管沙箱 |
 | 存档 | Alia Pad 卡带 SDK 的 `save.h`（只有头文件的 C API：原子写入、保留两个旧版本、配额；MIT，复制在 `third_party/alia-sdk/`），和 SDK 的 Python 版 `alia.save` 写同样的文件；目录是 `ALIA_SAVE_DIR`，卡带外面引擎用自己的目录（`api.md` §7） |
-| 振动 | `SDL_RumbleGamepad`；马达硬件到货之前返回 False，不报错 |
+| 振动 | `SDL_RumbleGamepad`，前面是 `runtime::Rumble`（`src/runtime/rumble.hpp`）：pattern、强度变了才发（≤ 30 次/秒）、0.5 秒一窗续发、退出发停、冻结回来重发；没有马达时返回 False，不报错 |
 | 声音 | SDL3 一个 48 kHz 立体声流，混音在引擎里（`api.md` §7）。系统的通知音播放时，系统把游戏的流渐变压低，播完恢复；游戏和引擎什么都不用做 |
 | 生命周期 | `SIGTERM` 时退出。挂起不归游戏管（2026-10-29）：系统用 SIGSTOP 冻结卡带并显示"已暂停"；运行时只保证恢复时不追帧（两帧之间超过 0.25 s 的时间直接丢掉） |
 | 宿主模式（E5，以后） | L1 的"宿主模式"：不创建窗口和上下文，宿主给一个已经绑定好的 FBO 和尺寸，引擎在里面画完就返回 |
@@ -229,7 +229,7 @@ E4 最大，按这个顺序做（2026-10-29 定，接口见 `api.md`），每一
 | 5b. 激活、挂载、刚体 IK ✅ | `active` / `active_in_hierarchy`（Unity 的语义）和只管渲染的 `visible`、`fade = 1` 不画；`set_parent(p, keep_world=True)`，上一步变换一起换算；`Rig.attach_position()`；刚体 IK 只做 look_at 和 two_bone 两种解析约束（`api.md` §3.1、§3.2、§4.1） | BOSS 的部件和隐藏的记账；马和骑手归 Player，骑手挂在马鞍上，玩法不再用 `rig.py`；`alia_view.py` 不再管 rig（已替换，2026-10-30）。IK 还没有游戏要用，sandbox 的小人是展台 |
 | 6. 粒子 ✅ | C++ 模拟、模块参考 Unity 的粒子系统（`api.md` §6）；L2 加实例化，一批粒子一次 draw（§6.2 的实测） | Python 里的火花、碎片、处决的火花（和 `MAX_SPARKS = 4`）：已替换（2026-10-30） |
 | 6b. 清理（小步，两件并行）✅ | `rig.py` 去掉移植时为板上性能加的姿态缓存和手工展开，回到好读的参考实现；引擎的黄金姿态存成固定文件，不再依赖它 | Megalith 的 `rig.py` 只留给测试 |
-| 7. 系统 ✅ | 输入动作映射（StellarAlia 的 InputSystem 的简化版）；存档（卡带 SDK 的 `save.h`，PC 上有自己的目录）、振动（`SDL_RumbleGamepad`，马达到货前返回 False）。**混音器**（`src/audio/`，和系统侧的约定见 Alia Pad 的卡带文档，2026-10-30 确认）：SDL3 一个 48 kHz 立体声流、512 帧，C++ 里混 32 个声音、音乐和音效两条总线、WAV 按自己的采样率存、混音时重采样；无头不开设备 | `audio.py` 的 aplay、按键映射表 |
+| 7. 系统 ✅ | 输入动作映射（StellarAlia 的 InputSystem 的简化版）；存档（卡带 SDK 的 `save.h`，PC 上有自己的目录）、振动（`SDL_RumbleGamepad` + `runtime::Rumble`，2026-12-23 按马达实物补上 pattern 和续发）。**混音器**（`src/audio/`，和系统侧的约定见 Alia Pad 的卡带文档，2026-10-30 确认）：SDL3 一个 48 kHz 立体声流、512 帧，C++ 里混 32 个声音、音乐和音效两条总线、WAV 按自己的采样率存、混音时重采样；无头不开设备 | `audio.py` 的 aplay、按键映射表 |
 | 8. 收尾 ✅ | Megalith 完全用场景 API；一个 3D 示例卡带（Wisp Keeper）；API 文档（按主题，§0 快速开始）；`alia_kit` | MCU 那条路整个去掉（✅ 2026-10-30，回归改成游戏状态转储）（`g3d.py`、`Frame`、`sketch/`、`tests/cpp/`、生成的 C 头文件；回归先换成游戏状态的转储）；`alia_view.py` 只剩 HUD |
 
 在途帧和每帧动态数据的环形缓冲：现在交给驱动（GLES 隐式同步），出现性能瓶颈时再做（`api.md` §9 第 4 条）。

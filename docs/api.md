@@ -114,7 +114,7 @@ ae.run(Game(), argv=sys.argv[1:], title="Game", fixed_hz=60, app_id="com.example
 | `e.load_assets(path 或 bytes)` → `Assets`：`.meshes`、`.materials`（`{名字: id}`）、`.textures`（`{名字: Texture}`）、`.rigs`（`{名字: Rig}`） | 资源包里的全部东西，材质带着它们的纹理（`docs/textures.md` §4，main 上新加的）；图集的 `Texture.regions` 是 `{名字: (u0, v0, u1, v1)}`（T3b，§5） |
 | `e.load_pack(path)` → `({网格名: id}, {材质名: id})`、`e.load_meshes(path)` → `{网格名: id}` | 资源包 `.apak`；相对路径取卡带的 `content/`；包里的纹理也加载、接到材质上，rig 不加载（`load_rigs`） |
 | `e.set_palette(rgb_bytes)` | 32 色调色板：最多 32 个 RGB 三元组（`bytes(r, g, b, r, g, b, …)`），索引 0 起。**不调也有一套默认的**（0 黑、1 白、2–5 灰、6 红、7 橙、8 黄、9 黄绿、10 绿、11 青、12 蓝、13 藏青、14 紫、15 品红、16 粉、17 棕、18 棕褐、19 米白、20 草绿、21 深绿、22 石灰、23 石板、24 天蓝、25 暮蓝、26–31 发光用的亮黄、珊瑚、亮青、亮黄绿、亮粉、近白）；有自己画风的游戏换掉它 |
-| `e.world`、`e.actions`、`e.audio`、`e.motion`、`e.rumble(...)` | 世界（§3）、输入动作、声音和体感（§7）；常用的相机、角色控制器在 `alia_kit`（§7.1） |
+| `e.world`、`e.actions`、`e.audio`、`e.motion`、`e.rumble(...)`、`e.rumble_pattern(...)` | 世界（§3）、输入动作、声音和体感（§7）；常用的相机、角色控制器在 `alia_kit`（§7.1） |
 | `e.particles(...)` | 粒子模板（§6） |
 | `e.frame` | 天空、雾、灯、叠色，帧与帧之间保留（下表）；相机字段跟着 `w.camera`（§3），用世界的相机就不用管 |
 | `e.draw(mesh, model, tint=0, light=ae.Light.MATERIAL, fade=0, ground_fog=True, billboard="none", spin=0, uv_rect=None)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2）；`billboard`、`spin`、`uv_rect` 见 §3.3（main 上新加的） |
@@ -445,7 +445,26 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
   - 引擎怎么找到设备（手柄的 phys 配对运动设备，直接读 evdev，后台线程）见 `src/platform/motion.hpp`；没有运动传感器的环境就是 `available = False`，游戏要能处理。卡带清单的 `[input] uses` 写上 `"motion"`。
   - sandbox 里有一个跟着倾斜的托盘（球在上面滚），R3 开关自由相机的体感瞄准。传感器本身（轴的方向、校准）由系统检查：Alia Pad 的设置里有体感页。
   - 常用的两件在 `alia_kit`（§7.1）：`kit.Tilt` 是互补滤波：陀螺一个采样一个采样地转估计，加速度计慢慢拉回重力方向，晃动时少信加速度计，自己学传感器的比例（0.92 g 也行）。`kit.GyroAim` 的偏航绕重力方向，怎么拿机器都对；俯仰绕手柄的 +x。
-- **振动**（已实现）：`e.rumble(low, high, ms)` 就是 `SDL_RumbleGamepad`。**马达硬件到货之前一直不支持**（没有"只记日志"的阶段）：`SDL_RumbleGamepad` 返回不支持，`e.rumble` 返回 False，不报错，游戏照常调用就行。
+- **振动**（2026-12-23 按马达实物做完，main 上新加的；系统侧的约定在 Alia Pad 的 `devkit/docs/runtime.md` §3）：
+  ```python
+  e.rumble(0.8, 0.3, 200)                  # low 左马达（强）、high 右马达（弱），0..1，从现在起 ms 毫秒；替换正在放的
+  e.rumble(0.3, 0, 20000)                  # 多长都行：引擎自己续
+  e.rumble(0, 0, 0)                        # 停
+  e.rumble_pattern(kit.rumble_hit())       # 一串 (low, high, ms)，每段至少 60 ms
+  e.rumble_pattern(kit.rumble_heartbeat(bpm=72), loop=True)   # 循环，直到下一次 rumble / rumble_pattern
+  e.rumble_scale = 0.5                     # 游戏自己的"振动强度"设置，乘在所有振动上（总开关和总强度在系统设置里）
+  e.rumbling                               # (low, high)：现在要马达做的（乘过 rumble_scale）；无头也有，测试和屏幕调试用
+  e.can_rumble                             # 手柄有没有马达
+  ```
+  - Alia Pad 是两颗一样的币形 ERM 马达（偏心转子），**只有游戏在前台时才振**。系统把任何不为 0 的强度从 25% 起算（币形马达低电压几乎不转），
+    0.5 实际约 62%：游戏不用补偿死区，0 就是停。
+  - 引擎替游戏管时间（`src/runtime/rumble.hpp`）：强度变了才发，最多每秒 30 次（马达起转要 50 ms 左右，每次改强度都要走手柄的串口）；
+    每次最多管 0.5 秒、要的话到期前续上，所以游戏卡住或崩了，马达半秒内自己停；卡带退出时发停；被冻结（Home、熄屏）再回来时重发一次。
+    每帧都调 `e.rumble(..., 100)` 也行：强度不变时只是续，不会每帧发。
+  - `rumble` 和 `rumble_pattern` 返回 `can_rumble`：没有马达（无头、PC 上没接手柄、手柄没马达）就是 False，不报错，游戏照常调用。
+    步子短于 60 ms、没有步子或超过 256 步的 pattern 是 ValueError（短了摸不出来）。
+  - 现成的波形在 `alia_kit`（§7.1）：`rumble_tap`、`rumble_hit`、`rumble_explosion`、`rumble_heartbeat`。不暴露驱动芯片（DRV2605L）的效果库：
+    强度和时长自己拼。sandbox 里 L2 是一下受击，R2 开关心跳，帮助栏显示马达现在的强度。
 
 ### 7.1 alia_kit：游戏常用的小件
 
@@ -482,6 +501,8 @@ kit.sprite(width=1, height=1, material=None, pivot=(0.5, 0))  # 精灵：朝 +Z 
 kit.frames(tex.regions, "coin")           # 图集里 coin0、coin1 … 按数字排的 uv rect 列表（main 上新加的）
 book = kit.Flipbook(frames, fps=10, loop=True, offset=0)     # 帧动画：book.update(dt)、book.rect、book.frame、book.done、book.apply(node)
 kit.glow_texture(e, size=32, softness=1.0)  # 软边的白点纹理：光晕、火花（ADD 材质 + kit.sprite，§3.3）（main 上新加的）
+kit.rumble_tap(0.5), kit.rumble_hit(1.0), kit.rumble_explosion(1.0, seconds=0.8), kit.rumble_heartbeat(bpm=70, strength=0.8)
+                                          # 振动波形：e.rumble_pattern 的步子（§7）；心跳配 loop=True（main 上新加的）
 height = kit.hills(seed=1, amplitude=2.0, scale=0.06, octaves=3)   # 函数 (x, z) -> y：起伏的山坡，同一个 seed 一样
 t = kit.Terrain(e, size=64, cell=4, height=height, colours=(21, 20), centre=(0, 0))  # 画地面 + set_ground
 kit.environment(e, "dusk")                                # day / dusk / night / overcast：天空、雾、太阳、角色光

@@ -128,6 +128,7 @@ add_library(alia_runtime STATIC
   src/runtime/lens.cpp
   src/runtime/engine.cpp
   src/runtime/motion.cpp
+  src/runtime/rumble.cpp
   src/runtime/locale.cpp
   src/runtime/saves.cpp)
 target_compile_options(alia_runtime PRIVATE ${ALIA_WARNINGS})
@@ -249,6 +250,10 @@ if(ALIA_BUILD_TESTS)
   target_compile_options(test_motion PRIVATE ${ALIA_WARNINGS})
   target_link_libraries(test_motion PRIVATE alia_runtime)
   add_test(NAME motion COMMAND test_motion)
+  add_executable(test_rumble tests/test_rumble.cpp)
+  target_compile_options(test_rumble PRIVATE ${ALIA_WARNINGS})
+  target_link_libraries(test_rumble PRIVATE alia_runtime)
+  add_test(NAME rumble COMMAND test_rumble)
   set_tests_properties(golden handheld runtime PROPERTIES SKIP_RETURN_CODE 77)
 
   if(ALIA_WITH_PYTHON AND NOT CMAKE_CROSSCOMPILING)

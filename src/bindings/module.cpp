@@ -1701,8 +1701,30 @@ NB_MODULE(alia_engine, m) {
         .def("create_mesh", &PyEngine::create_mesh, "mesh"_a)
         .def("rumble", [](PyEngine& e, float low, float high, int ms) { return e.get().rumble(low, high, ms); },
              "low"_a, "high"_a, "ms"_a,
-             "Rumble the gamepad (motors 0..1) for ms; False when it can't (headless, no gamepad, no motors: "
-             "Alia Pad until the motor hardware). Safe to call anyway.")
+             "Rumble the gamepad: low (the left motor, strong) and high (the right, weak) 0..1 for ms from now, "
+             "replacing what was playing; rumble(0, 0, 0) stops. Any length (the engine renews it). Returns "
+             "can_rumble: False headless, without a gamepad or motors (safe to call anyway).")
+        .def(
+            "rumble_pattern",
+            [](PyEngine& e, const std::vector<std::tuple<float, float, int>>& steps, bool loop) {
+                std::vector<runtime::Rumble::Step> v;
+                for (auto& [low, high, ms] : steps) v.push_back({low, high, ms});
+                std::string err;
+                const bool can = e.get().rumble_pattern(std::move(v), loop, &err);
+                if (!err.empty()) throw nb::value_error(("alia_engine: " + err).c_str());
+                return can;
+            },
+            "steps"_a, "loop"_a = false,
+            "Rumble steps [(low, high, ms)] one after the other (each at least 60 ms), replacing what was playing; "
+            "loop: until replaced (rumble(0, 0, 0) stops). Presets: kit.rumble_hit() and others. Returns can_rumble.")
+        .def_prop_rw("rumble_scale", [](PyEngine& e) { return e.get().rumble_state().scale(); },
+                     [](PyEngine& e, float s) { e.get().rumble_state().set_scale(s); },
+                     "The game's vibration strength setting, 0..1 (default 1), on every rumble.")
+        .def_prop_ro("rumbling", [](PyEngine& e) { auto l = e.get().rumble_level(); return nb::make_tuple(l[0], l[1]); },
+                     "(low, high): what the motors are asked for now, after rumble_scale ((0, 0): still). Also "
+                     "headless, for tests and on-screen debugging.")
+        .def_prop_ro("can_rumble", [](PyEngine& e) { return e.get().can_rumble(); },
+                     "Whether the gamepad has motors.")
         .def_prop_ro("actions", [](nb::object self) { return PyActions{self}; }, "Named input actions (docs/api.md §7).")
         .def_prop_ro("audio", [](nb::object self) { return PyAudio{self}; }, "The mixer (docs/api.md §7).")
         .def_prop_ro("motion", [](nb::object self) { return PyMotion{self}; },

@@ -520,6 +520,24 @@ act.clear()
 act.load(table)
 check(act.bindings() == table and not act.held("shoot") and act.axis("move") == (0.0, 0.0), "Actions.load() restores it")
 check(actions_engine.rumble(0.5, 0.5, 100) is False, "rumble: False when there is nothing to rumble (headless)")
+check(actions_engine.can_rumble is False, "can_rumble: False headless")
+actions_engine.rumble(1.0, 0.3, 5000)
+check(actions_engine.rumbling == (1.0, 19 / 64), f"rumbling: what the motors are asked for, in 1/64 steps ({actions_engine.rumbling})")
+actions_engine.rumble_scale = 0.5
+check(actions_engine.rumbling == (0.5, 10 / 64), f"rumble_scale scales it ({actions_engine.rumbling})")
+actions_engine.rumble_scale = 1.0
+actions_engine.rumble(0, 0, 0)
+check(actions_engine.rumbling == (0.0, 0.0), "rumble(0, 0, 0) stops")
+check(actions_engine.rumble_pattern([(0.0, 1.0, 1000), (1.0, 0.0, 60)], loop=True) is False and
+      actions_engine.rumbling == (0.0, 1.0), "rumble_pattern: its first step now (False headless: no motors)")
+for bad in ([(1.0, 1.0, 30)], []):
+    try:
+        actions_engine.rumble_pattern(bad)
+        check(False, f"rumble_pattern({bad}) raises")
+    except ValueError:
+        check(True, f"rumble_pattern({bad}) raises ValueError")
+check(actions_engine.rumbling == (0.0, 1.0), "... and leaves what was playing")
+actions_engine.rumble(0, 0, 0)
 
 # Defaults a game gets without setting anything (the docs test found the old ones unusable).
 fresh = ae.Engine(headless=True)

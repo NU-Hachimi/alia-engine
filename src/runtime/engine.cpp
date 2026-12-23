@@ -81,7 +81,27 @@ uint32_t Engine::load_sound(const std::string& path, std::string* error) {
     return id;
 }
 
+bool Engine::rumble(float low, float high, int ms) {
+    rumble_.set(low, high, ms, now_ms() / 1000);
+    pump_rumble();
+    return can_rumble();
+}
+
+bool Engine::rumble_pattern(std::vector<Rumble::Step> steps, bool loop, std::string* error) {
+    if (!rumble_.pattern(std::move(steps), loop, now_ms() / 1000, error)) return false;
+    pump_rumble();
+    return can_rumble();
+}
+
+std::array<float, 2> Engine::rumble_level() const { return rumble_.level(now_ms() / 1000); }
+
+void Engine::pump_rumble() {
+    if (auto c = rumble_.update(now_ms() / 1000); c && surface_) surface_->rumble(c->low, c->high, c->ms);
+}
+
 void Engine::close() {
+    if (surface_) surface_->rumble(0, 0, 0);  // no rumble left behind (also a stop the rate limit held back)
+    rumble_ = Rumble();
     audio_device_.close();
     for (auto& [id, t] : textures_)
         if (t.pending.valid()) t.pending.wait();  // a decode still running holds no engine state, but let it end
@@ -127,6 +147,7 @@ bool Engine::poll(bool carry_pressed) {
     input_.pressed |= carried;
     if (!carry_pressed) motion_.end_step();
     motion_.poll(surface_->gamepad_path(), now_ms() / 1000);
+    pump_rumble();
     lens_.update(*dev_);
     update_composites();
     for (auto& [id, t] : textures_) {  // background decodes that are done: onto the GPU
