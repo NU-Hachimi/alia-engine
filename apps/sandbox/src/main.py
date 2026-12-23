@@ -593,12 +593,18 @@ class Sandbox:
         on = lambda b: "ON " if b else "OFF"  # noqa: E731
         lines = [f"X FOG {on(self.fog)}   Y GROUND FOG {on(self.ground_fog)}   A SUN TURNS {on(self.sun_turns)}",
                  f"START PALETTE {PALETTES[self.palette][0]}   SELECT FLASH {on(self.flash)}   B HELP   L3 RESET",
-                 "L STICK MOVE   R STICK LOOK   L1 / R1 DOWN / UP",
-                 self.motion_line(e), self.rumble_line(e)]
+                 self.sticks_line(e), self.motion_line(e), self.rumble_line(e)]
         e.hud_rect(0, h - 12 * len(lines) - 6, w, 12 * len(lines) + 6, 0x00000080)
         for k, line in enumerate(lines):
             e.hud_text(4, h - 12 * (len(lines) - k) - 1, line, DIM, 1)
 
+
+    def sticks_line(self, e):
+        """The sticks' raw values (no dead zone; +y is down). Checking the sticks themselves is the system's
+        (Settings, Controllers)."""
+        i = e.input
+        pad = "" if i.gamepad else "   NO GAMEPAD"
+        return f"L STICK MOVE {i.lx:+.2f} {i.ly:+.2f}   R STICK LOOK {i.rx:+.2f} {i.ry:+.2f}   L1 / R1 DOWN / UP{pad}"
 
     def rumble_line(self, e):
         low, high = e.rumbling
