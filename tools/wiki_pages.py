@@ -22,6 +22,14 @@ DOCS = {"docs/getting-started.md": "Getting-Started", "docs/project.md": "Projec
         "docs/camera.md": "Camera", "docs/textures.md": "Textures", "docs/import.md": "Importing-Art",
         "docs/api.md": "API-Quick-Start"}
 ENGLISH_SOURCES = ("docs/formats.md", "docs/stats-protocol.md")
+# a link's text, in the page's language (Home and _Sidebar use the same titles)
+TITLES = {"zh": {"Getting-Started": "开始做一个游戏", "Projects-and-alia": "游戏项目和 alia 工具", "Plugins": "插件",
+                 "File-Formats": "资源包格式", "Stats-Output": "统计输出", "Sample-Game": "示例游戏", "Camera": "相机",
+                 "Textures": "纹理", "Importing-Art": "导入外部美术", "API-Quick-Start": "API"},
+          "en": {"Getting-Started": "Getting started", "Projects-and-alia": "Game projects and the alia tool",
+                 "Plugins": "Plugins", "File-Formats": "File formats", "Stats-Output": "Stats output",
+                 "Sample-Game": "The sample game", "Camera": "Camera", "Textures": "Textures",
+                 "Importing-Art": "Importing art", "API-Quick-Start": "API"}}
 
 
 def main():
@@ -54,7 +62,7 @@ def main():
         for src, name in DOCS.items():
             base = os.path.basename(src)
             pat = (r"`?(?:\.\./)?(?:docs/)?" + re.escape(base) + r"`?") if src.startswith("docs/") else r"`?apps/sample/(?:README\.md)?`?(?![\w./-])"
-            text = re.sub(pat, f"[{name.replace('-', ' ')}]({page(lang, name)})", text)
+            text = re.sub(pat, f"[{TITLES[lang][name]}]({page(lang, name)})", text)
         if in_api:
             text = re.sub(r"(?<![\[\w])§\s*([0-9]+(?:\.[0-9]+)?)(?!\])",
                           lambda m: f"[&sect;{m.group(1)}]({page(lang, sec_page(m.group(1)))})", text)

@@ -18,7 +18,7 @@ cam.size        # 画面尺寸（转向之后），还没有画面时是 None
 cam.frame       # 最新一帧：sequence、timestamp_ns（单调时钟，曝光结束）、exposure_us、gain、wb_red、wb_blue、colour_temperature
 cam.mode        # 拿到的传感器模式：width、height、fps、turn、order；内参 fx fy cx cy k1 k2 p1 p2 k3（原始帧像素，转向之前）、measured
 cam.zero_copy   # True：GPU 直接读相机的缓冲区（掌机上）；False：每帧复制一次（有的模拟环境）
-cam.texture     # 相机画面当纹理（docs/textures.md）：e.hud_image(cam.texture, ...)；以后材质也能用
+cam.texture     # 相机画面当纹理（docs/textures.md）：e.hud_image(cam.texture, ...)，或者贴在物体上：ae.Material(color=ae.ColorSource.TEXTURE, texture=cam.texture)（电视屏幕、魔镜）
 
 e.frame.lens_background = "cover"   # 天空的位置画相机画面，填满、多出的裁掉；"fit"：完整显示，留黑边；"off"（默认）
 e.hud_lens(x, y, w, h)              # HUD 里画相机画面（取景框），场景像素：裁掉多出的部分填满这个框
@@ -63,7 +63,6 @@ shot = cam.photo(scene=True, hud=True, size=(1920, 1080))   # 合成照片：相
 
 ## 第一版不做
 
-- 相机画面当材质的纹理：等带纹理的材质（`docs/textures.md` 的 T2）。
 - 标记 AR（识别打印的标记、把物体放在上面）：要内参实测和标记识别的库。
 - 存进相册：等 SDK 的接口；到时一个调用，相机照片和拍照模式截下的画面都能存。在那之前存进卡带的存档
   （`ae.save.write`），像相机测试卡带那样。

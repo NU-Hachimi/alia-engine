@@ -1196,7 +1196,7 @@ NB_MODULE(alia_engine, m) {
         });
 
     nb::class_<PyTexture>(m, "Texture",
-                          "A texture (docs/textures.md): an image on the GPU, for hud_image (and, later, materials); Engine.lens.texture is the camera's image.")
+                          "A texture (docs/textures.md): an image on the GPU, for hud_image and textured materials; Engine.lens.texture is the camera's image.")
         .def_prop_ro("width", [](PyTexture& t) { auto* i = t.info(); return t.id == runtime::Engine::kLensTexture ? t.e().lens().image_width() : i ? i->width : 0; })
         .def_prop_ro("height", [](PyTexture& t) { auto* i = t.info(); return t.id == runtime::Engine::kLensTexture ? t.e().lens().image_height() : i ? i->height : 0; })
         .def_prop_ro("ready",
