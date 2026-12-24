@@ -19,6 +19,7 @@ SEC2PAGE = {"0": "API-Quick-Start", "1": "API-Loop-and-Engine", "2": "API-Materi
             "8": "API-Roadmap-and-Decisions", "9": "API-Roadmap-and-Decisions"}
 DOCS = {"docs/getting-started.md": "Getting-Started", "docs/project.md": "Projects-and-alia", "docs/plugins.md": "Plugins",
         "docs/formats.md": "File-Formats", "docs/stats-protocol.md": "Stats-Output", "apps/sample/README.md": "Sample-Game",
+        "docs/camera.md": "Camera", "docs/textures.md": "Textures", "docs/import.md": "Importing-Art",
         "docs/api.md": "API-Quick-Start"}
 ENGLISH_SOURCES = ("docs/formats.md", "docs/stats-protocol.md")
 
