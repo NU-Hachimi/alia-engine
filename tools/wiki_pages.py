@@ -49,6 +49,8 @@ def main():
         text = re.sub(r"(tools\.md`?\s*)§", r"\1&sect;", text)  # the devkit's docs/tools.md, not the API
         text = re.sub(r"`?(?:docs/)?api\.md`?\s*§\s*([0-9]+(?:\.[0-9]+)?)",
                       lambda m: f"[&sect;{m.group(1)}]({page(lang, sec_page(m.group(1)))})", text)
+        # any other document's § (textures.md §5, the devkit's runtime.md §3) is that document's, not the API's
+        text = re.sub(r"(\.md`?\s*)§", r"\1&sect;", text)
         for src, name in DOCS.items():
             base = os.path.basename(src)
             pat = (r"`?(?:\.\./)?(?:docs/)?" + re.escape(base) + r"`?") if src.startswith("docs/") else r"`?apps/sample/(?:README\.md)?`?(?![\w./-])"
