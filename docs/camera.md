@@ -50,7 +50,7 @@ shot = cam.photo(scene=True, hud=True, size=(1920, 1080))   # 合成照片：相
 - **模拟器**：`alia run` 里的模拟器（Alia Pad 运行时镜像）提供同一个相机接口，游戏的代码不用改；看到什么用 `alia run --camera clip|scene|webcam|none` 选
   （默认是一段掌机相机的录像，循环；`scene` 是测试图：色卡、灰阶、一个移动的圆；`webcam` 是这台电脑的摄像头），
   权限提示用 `--camera-permission allow|ask|deny` 模拟（默认直接允许）。电脑上帧是复制的（`cam.zero_copy` 是 False）。
-  `alia test` / `alia exec`（无头）里还没有相机。（运行时镜像和 devkit 的这一版还没发布。）
+  `alia test` / `alia exec`（无头）里还没有相机。
 - **用不了**：`"unavailable"`（机器上没有相机，或者没有相机服务）、`"busy"`（别人在用）、
   `"suspended"`（卡带不在前台）、`"failed"`（系统那边出错，`message` 说原因）。这时背景和取景框画成黑色；要重试就 `close()` 再 `open()`。
 - **转向**：相机的安装方向引擎自己处理，`cam.size` 和画面都是转好的；内参是原始帧的（AR 标记识别用到时再给换算好的）。

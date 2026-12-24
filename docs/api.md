@@ -1,7 +1,7 @@
 # alia-engine：游戏 API
 
-> **v0.3.2**（2026-10-31；0.3.2 修了 Windows 上的问题：新项目的文件总是 UTF-8，`alia run` 带上卡带美术）。v0.3 的接口和 v0.2 一样，变的是平台：PC 上的键位和声音的输出规则来自 Alia Pad 的 SDK（alia-sdk 0.2，§7）；游戏、测试和工具都在 Alia Pad 的运行时镜像里运行（从 0.3.1 起：`alia run` 就是模拟器，`alia test`、`alia exec` 也在镜像里，不再直接在电脑上运行，电脑上只要 Docker），随引擎附带 `alia_engine.pyi`（编辑器的补全）。v0.2 在 v0.1.0（E4 定稿）之上只加不改：`alia_kit` 的形状、地面、光、数值、角度、向量和噪声（§7.1），插件（`docs/plugins.md`），游戏项目的布局和 `alia` 工具（`docs/project.md`、`docs/getting-started.md`）。从 §0 快速开始读起；接口在 §1–§7，还没有的在 §8，定下来的决定在 §9。
-> 从 v0.1.0 起接口保持兼容：只加不改；要改的先在这里标"将要变"，下一个次版本再变（`alia_engine.__version__`）。
+> **v0.4.0**（2026-12-24；需要 Alia Pad OS v0.2.0-dev 或更新、alia-sdk 0.3.0）。0.4 加的：掌机的相机（`e.lens`、`docs/camera.md`）；纹理（PNG / JPEG、HUD 里的图片、带纹理的材质、图集、ETC2、公告板精灵、`AlphaMode.ADD`、材质的 `depth_offset`，`docs/textures.md`）；导入 glTF / PNG 和 `alia assets`（`docs/import.md`）；体感（`e.motion`）和振动（`e.rumble`、`e.rumble_pattern`，§7）；动画层和交叉淡入（§4）。新加的地方都标着"0.4 新加的"。v0.3 的接口和 v0.2 一样，变的是平台：游戏、测试和工具都在 Alia Pad 的运行时镜像里运行（`alia run` 就是模拟器，电脑上只要 Docker），随引擎附带 `alia_engine.pyi`（编辑器的补全）。v0.2 在 v0.1.0（E4 定稿）之上只加不改。从 §0 快速开始读起；接口在 §1–§7，还没有的在 §8，定下来的决定在 §9。
+> 接口保持兼容：只加不改；要改的先在这里标"将要变"，下一个次版本再变（`alia_engine.__version__`）。**0.4 有一处例外**：调色板的"不换色"从 0 改成 `None`（材质的 `palette_index`、`tint`、`set_subtree(tint=)`、粒子的 `tint`），0 现在就是黑色（§0.1 "颜色"一行）；在 0.3 上写的游戏留在 0.3（`docs/project.md`"引擎版本"）。
 > Python 模块 `alia_engine`（下面写作 `ae`），C++ 有同样的一套（`src/runtime/`、`src/world/`、`src/audio/`）。
 > 分层和分工见 `architecture.md` §2、§2.1；资源格式见 `formats.md`；性能预算见 `architecture.md` §6.2；
 > 示例：`apps/sample/`（示例游戏）、`apps/sandbox/`（每个特性一个展台）、Megalith（`NU-Hachimi/megalith`）。从零开始做一个游戏：`docs/getting-started.md`；项目怎么放文件、`alia` 的命令：`docs/project.md`。
@@ -55,7 +55,7 @@ ae.run(Game(), argv=sys.argv[1:], title="Hello", app_id="com.example.hello")
 | 摇杆 | `Input` 和 `Actions.axis` 都是 -1..1，+x 向右，**+y 向下**（往前推是负的）；`kit.stick_to_world` 换成地面上的方向 |
 | 网格 | 位置 `array('f')`、索引 `array('H')` 的 bytes；三角形**从外面看逆时针**是正面；`create_mesh` 的 id 从 1 起，0 是"没有网格"（空物体） |
 | 高度图 | `heights[j * n + i]` 是 (`origin_x + i·cell`, `origin_z + j·cell`) 处的高度：一行一行沿 z 排 |
-| 颜色 | 网格、`tint`、粒子：调色板索引 0–31（0 是黑色）；"不换色"（材质的 `palette_index`、`tint`）是 `None`（main 上改的：以前是 0，所以没法换成黑色）；`e.frame` 的天空和雾：0xRRGGBB；HUD 和 `overlay`：0xRRGGBBAA |
+| 颜色 | 网格、`tint`、粒子：调色板索引 0–31（0 是黑色）；"不换色"（材质的 `palette_index`、`tint`）是 `None`（0.4 改的：以前是 0，所以没法换成黑色）；`e.frame` 的天空和雾：0xRRGGBB；HUD 和 `overlay`：0xRRGGBBAA |
 | 两种像素 | HUD 用场景像素（`e.scene_size`，默认 640×360）；截图是输出尺寸（窗口或 `--size`） |
 
 ### 0.2 容易踩的坑
@@ -110,17 +110,17 @@ ae.run(Game(), argv=sys.argv[1:], title="Game", fixed_hz=60, app_id="com.example
 |---|---|
 | `e.input` | `Input`：`held`、`pressed`（按位置的按键位：`ae.SOUTH/EAST/WEST/NORTH/L1/R1/L2/R2/L3/R3/SELECT/START/UP/DOWN/LEFT/RIGHT`）、`lx ly rx ry`（-1..1，y 向下）、`lt rt`、`gamepad` |
 | `e.create_mesh(ae.Mesh(positions, indices, tri_palette=…, vertex_rgb=…, double_sided=False, submeshes=[…]))` → id | 几何用 bytes（`array('f')`、`array('H')`）；`update_mesh(id, mesh)`、`destroy_mesh(id)`；分段和材质见 §2 |
-| `e.create_material(ae.Material(...))` → id、`e.update_material(id, m)`、`e.material(id)`、`e.destroy_material(id)` | §2；`e.material(id)` 读回一份材质（改一个字段再 `update_material`）；`destroy_material` 只收没有网格在用的（先 `destroy_mesh`），id 以后可能给新材质（main 上新加的） |
-| `e.load_assets(path 或 bytes)` → `Assets`：`.meshes`、`.materials`（`{名字: id}`）、`.textures`（`{名字: Texture}`）、`.rigs`（`{名字: Rig}`） | 资源包里的全部东西，材质带着它们的纹理（`docs/textures.md` §4，main 上新加的）；图集的 `Texture.regions` 是 `{名字: (u0, v0, u1, v1)}`（T3b，§5）；`Texture.format`（`'rgba8'`、包里压缩的 `'etc2'` / `'etc2a'`）、`Texture.gpu_bytes`（显存，含 mip；T3c） |
+| `e.create_material(ae.Material(...))` → id、`e.update_material(id, m)`、`e.material(id)`、`e.destroy_material(id)` | §2；`e.material(id)` 读回一份材质（改一个字段再 `update_material`）；`destroy_material` 只收没有网格在用的（先 `destroy_mesh`），id 以后可能给新材质（0.4 新加的） |
+| `e.load_assets(path 或 bytes)` → `Assets`：`.meshes`、`.materials`（`{名字: id}`）、`.textures`（`{名字: Texture}`）、`.rigs`（`{名字: Rig}`） | 资源包里的全部东西，材质带着它们的纹理（`docs/textures.md` §4，0.4 新加的）；图集的 `Texture.regions` 是 `{名字: (u0, v0, u1, v1)}`（T3b，§5）；`Texture.format`（`'rgba8'`、包里压缩的 `'etc2'` / `'etc2a'`）、`Texture.gpu_bytes`（显存，含 mip；T3c） |
 | `e.load_pack(path)` → `({网格名: id}, {材质名: id})`、`e.load_meshes(path)` → `{网格名: id}` | 资源包 `.apak`；相对路径取卡带的 `content/`；包里的纹理也加载、接到材质上，rig 不加载（`load_rigs`） |
 | `e.set_palette(rgb_bytes)` | 32 色调色板：最多 32 个 RGB 三元组（`bytes(r, g, b, r, g, b, …)`），索引 0 起。**不调也有一套默认的**（0 黑、1 白、2–5 灰、6 红、7 橙、8 黄、9 黄绿、10 绿、11 青、12 蓝、13 藏青、14 紫、15 品红、16 粉、17 棕、18 棕褐、19 米白、20 草绿、21 深绿、22 石灰、23 石板、24 天蓝、25 暮蓝、26–31 发光用的亮黄、珊瑚、亮青、亮黄绿、亮粉、近白）；有自己画风的游戏换掉它 |
 | `e.world`、`e.actions`、`e.audio`、`e.motion`、`e.rumble(...)`、`e.rumble_pattern(...)` | 世界（§3）、输入动作、声音和体感（§7）；常用的相机、角色控制器在 `alia_kit`（§7.1） |
 | `e.particles(...)` | 粒子模板（§6） |
 | `e.frame` | 天空、雾、灯、叠色，帧与帧之间保留（下表）；相机字段跟着 `w.camera`（§3），用世界的相机就不用管 |
-| `e.draw(mesh, model, tint=None, light=ae.Light.MATERIAL, fade=0, ground_fog=True, billboard="none", spin=0, uv_rect=None)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2）；`billboard`、`spin`、`uv_rect` 见 §3.3（main 上新加的） |
+| `e.draw(mesh, model, tint=None, light=ae.Light.MATERIAL, fade=0, ground_fog=True, billboard="none", spin=0, uv_rect=None)` | 本帧画一个实例；`model`：行主序 3×4（12 个数）；其余参数是实例覆盖（§2）；`billboard`、`spin`、`uv_rect` 见 §3.3（0.4 新加的） |
 | `e.hud_rect(x, y, w, h, color)`、`e.hud_text(x, y, text, color, scale, shadow)` | 场景像素坐标，颜色 0xRRGGBBAA |
-| `e.lens`、`e.hud_lens(x, y, w, h, fit=False, color=…)` | 掌机的相机（`docs/camera.md`，main 上新加的）：打开、状态、拍照（可以连游戏画面一起拍：合成照片）；相机画面画进 HUD 的框里 |
-| `e.load_texture(path 或 bytes, max_size=2048, filter="nearest", wrap="clamp", mipmaps=False)`、`e.load_texture_async(...)`、`e.create_texture(w, h, rgba, ...)`、`e.hud_image(tex, x, y, w, h, fit=False, color=…, src=None)` | 纹理和 HUD 里的图片（`docs/textures.md`，main 上新加的）：PNG / JPEG；资源包里的纹理用 `load_assets` |
+| `e.lens`、`e.hud_lens(x, y, w, h, fit=False, color=…)` | 掌机的相机（`docs/camera.md`，0.4 新加的）：打开、状态、拍照（可以连游戏画面一起拍：合成照片）；相机画面画进 HUD 的框里 |
+| `e.load_texture(path 或 bytes, max_size=2048, filter="nearest", wrap="clamp", mipmaps=False)`、`e.load_texture_async(...)`、`e.create_texture(w, h, rgba, ...)`、`e.hud_image(tex, x, y, w, h, fit=False, color=…, src=None)` | 纹理和 HUD 里的图片（`docs/textures.md`，0.4 新加的）：PNG / JPEG；资源包里的纹理用 `load_assets` |
 | `e.screenshot(path)`、`e.scene_size`、`e.stats`、`e.describe()` | `scene_size`：场景（HUD）像素，默认 (640, 360) |
 | `e.finish()` | 等 GPU 把到现在为止的帧都画完：只给跑分用（N 帧、`finish()`、看表），游戏用不着（`apps/town` 的 `--bench`） |
 | `ae.decode_image(bytes)` → `(w, h, rgba)`、`ae.shrink_image(w, h, rgba, max_side)` → `(w, h, rgba)`、`ae.encode_etc2(...)` | 给打包工具用的（`docs/import.md` §2.1、`textures.md` T3c）：引擎加载纹理用的 PNG / JPEG 解码、盒式缩小、ETC2 编码 |
@@ -156,15 +156,15 @@ box = e.create_mesh(kit.textured_box(1, 1, 1, crate))                 # 网格�
 | 字段 | 取值 | 说明 |
 |---|---|---|
 | `shading` | `FLAT`（默认）/ `SMOOTH` / `UNLIT` | 面法线 / 顶点法线 / 不打光 |
-| `color` | `PALETTE`（默认）/ `VERTEX` / `TEXTURE` | 网格的每三角形调色板索引 / 每顶点 RGB / `texture`（网格要有 `uv`；实例的 `tint` 乘在纹理上；main 上新加的，`docs/textures.md`） |
-| `uv_rect` | `(u0, v0, u1, v1)`，默认 `(0, 0, 1, 1)` | 网格的 uv 落在纹理的哪一块（精灵表的一帧）；`update_material` 换帧（main 上新加的） |
+| `color` | `PALETTE`（默认）/ `VERTEX` / `TEXTURE` | 网格的每三角形调色板索引 / 每顶点 RGB / `texture`（网格要有 `uv`；实例的 `tint` 乘在纹理上；0.4 新加的，`docs/textures.md`） |
+| `uv_rect` | `(u0, v0, u1, v1)`，默认 `(0, 0, 1, 1)` | 网格的 uv 落在纹理的哪一块（精灵表的一帧）；`update_material` 换帧（0.4 新加的） |
 | `texture` | `Texture` 或 None | `TEXTURE` 用的纹理（`e.load_texture`、`e.create_texture`、`e.lens.texture`）；None、还没加载好或已经 destroy：品红色（"缺纹理"的颜色，一眼看得出）；相机画面还没有时：黑色 |
-| `palette_index` | `None`（默认）/ 0–31 | 0–31：整段都用这个颜色（不需要网格的 `tri_palette`；0 是黑色）；`None`：网格自己的颜色（main 上改的：以前用 0 表示"网格自己的"）。纹理材质不用它：颜色是纹理 × 实例的 `tint` |
+| `palette_index` | `None`（默认）/ 0–31 | 0–31：整段都用这个颜色（不需要网格的 `tri_palette`；0 是黑色）；`None`：网格自己的颜色（0.4 改的：以前用 0 表示"网格自己的"）。纹理材质不用它：颜色是纹理 × 实例的 `tint` |
 | `light` | `SUN`（默认）/ `CHARACTER` | 用哪盏灯 |
 | `ambient`、`diffuse` | 0..1，负数 = 用灯的默认值 | |
 | `emissive` | 0..1 | 从受光的颜色混向不受光的颜色（发光的符文、火花）；1 等于不打光 |
-| `alpha_mode`、`opacity` | `OPAQUE`（默认）/ `BLEND` | 半透明的段在所有不透明之后、按实例中心从远到近画，测深度不写深度（有填充率代价，`architecture.md` §6.2）。`CUTOUT`：纹理的 alpha 低于一半的地方不画（树叶、栅栏），不排序、照常合批。`ADD`：颜色 × alpha × `opacity` 加到后面的东西上（光晕、火花、魔法），最后画、不排序、照常合批（instanced），两面都画，测深度不写深度；`fade` 和雾让它变成"什么都不加"（朝黑色，不朝雾色）（main 上新加的） |
-| `depth_offset` | 米，默认 0 | 每个顶点沿它到眼睛的连线往眼睛挪这么多：画面上的位置不变，只是深度测试时更近。灯上的光晕（`ADD` 的公告板）给它灯的半径多一点，灯就不会把光晕切成两半（光晕后面那半被加亮、前面那半没有）；从任何角度、在画面任何位置都一样（main 上新加的） |
+| `alpha_mode`、`opacity` | `OPAQUE`（默认）/ `BLEND` | 半透明的段在所有不透明之后、按实例中心从远到近画，测深度不写深度（有填充率代价，`architecture.md` §6.2）。`CUTOUT`：纹理的 alpha 低于一半的地方不画（树叶、栅栏），不排序、照常合批。`ADD`：颜色 × alpha × `opacity` 加到后面的东西上（光晕、火花、魔法），最后画、不排序、照常合批（instanced），两面都画，测深度不写深度；`fade` 和雾让它变成"什么都不加"（朝黑色，不朝雾色）（0.4 新加的） |
+| `depth_offset` | 米，默认 0 | 每个顶点沿它到眼睛的连线往眼睛挪这么多：画面上的位置不变，只是深度测试时更近。灯上的光晕（`ADD` 的公告板）给它灯的半径多一点，灯就不会把光晕切成两半（光晕后面那半被加亮、前面那半没有）；从任何角度、在画面任何位置都一样（0.4 新加的） |
 | `double_sided` | bool | 不剔除背面 |
 | `fog`、`ground_fog` | bool | 是否受距离雾、贴地雾影响 |
 
@@ -243,7 +243,7 @@ rigs["pc"].attach_position("hand", anim, phase)                    # 不生成�
 
 ### 3.3 公告板和精灵（HD-2D）
 
-像素画的精灵放在 3D 世界里，画的时候转向相机（`docs/textures.md` §5 T3d，main 上新加的）：
+像素画的精灵放在 3D 世界里，画的时候转向相机（`docs/textures.md` §5 T3d，0.4 新加的）：
 
 ```python
 tex = e.load_assets("assets/sprites.apak").textures["sprites"]           # 图集：tex.regions = {"coin0": (u0, v0, u1, v1), ...}
@@ -274,7 +274,7 @@ boss = w.spawn_rig(rigs["moose"], position=(0, 0, 0), yaw=0.0)   # 根物体；�
 
 boss.animator.play("walk", speed=64)           # 引擎自己推进：每秒多少相位单位（循环 0..256）
 boss.animator.play("cheer", speed=64, blend=0.3)  # 交叉淡入：0.3 秒从现在的姿态缓到新动画（smoothstep），不跳；animator.blending
-# 动画层（main 上新加的）：层 0 是整个 rig（上面这些），层 1..3 叠在上面，各有自己的动画、相位、速度和事件，只管 mask 里的骨骼
+# 动画层（0.4 新加的）：层 0 是整个 rig（上面这些），层 1..3 叠在上面，各有自己的动画、相位、速度和事件，只管 mask 里的骨骼
 boss.animator.play("wave", speed=64, layer=1, mask="arm_r", blend=0.2, out=0.3)  # mask：骨骼名（连同它下面的）或一组；
                                                                             # out：不循环的动画放完后自己用 0.3 秒淡出（None：停在最后一帧）
 boss.animator.play("talk", layer=2, mask=["arm_l", "arm_r", "head"])         # 几个根，各带自己下面的骨骼
@@ -365,7 +365,7 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
 - 粒子画成普通的网格实例，同一个模板的粒子被渲染器合成一次 instanced draw（`architecture.md` §6.2）。`fade` 到 1 的不画。
 - 落地只对世界空间的粒子（`local=False`）生效，用 §5 的高度图。
 - **公告板粒子**：`billboard="full"`（或 `"upright"`）让每个粒子转向相机（§3.3），网格用 `kit.sprite`，材质的 `uv_rect` 指着图集里的一块
-  （火花、烟）；`rotation`、`spin` 是它在视平面里的转角（main 上新加的）。发光的粒子用 `AlphaMode.ADD` 的材质 + `kit.glow_texture`：
+  （火花、烟）；`rotation`、`spin` 是它在视平面里的转角（0.4 新加的）。发光的粒子用 `AlphaMode.ADD` 的材质 + `kit.glow_texture`：
   重叠的地方越加越亮，不用排序，几百个还是一次 draw；每个粒子两个三角形（球形网格粒子是几十个）。沙盒的 BILLBOARD + ADD 喷泉就是这样。
 
 - **确定性**：每个发射器有自己的随机种子，模拟在固定步长里做，所以无窗口截图和测试可以复现。
@@ -429,7 +429,7 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
   ```
   - `ALIA_LANG` 是启动时读的：游戏运行时用户改了语言，下次启动才生效（Alia Pad 的卡带文档）。卡带的标题和简介的翻译写在 `cart.toml` 的 `[locale.<标签>]` 里，系统自己挑，游戏不用管；引擎读清单时也按同样的规则挑窗口标题（`Manifest::title_for`，旧写法 `title_zh` 算 `[locale.zh]`）。引擎自己的卡带（sandbox、E0）用的是 `[locale.zh]`。
 - **画面输出**：卡带的窗口和屏幕的规格也是平台的（SDK 的 `alia.runtime.display()`：卡带得到的窗口、面板的方向和旋转、刷新率）。现在引擎用合成器给的窗口尺寸就够了：屏幕已经接上（720×1280 竖屏，约 66 Hz），sway 把它转成 1280×720 的横屏窗口给卡带；引擎自己按面板方向输出、让 sway direct scanout 以后再照它做（E3b 剩下的一步）。游戏的渲染分辨率仍然是 `cart.toml` 的 `[display] render`，引擎缩放到输出。
-- **体感**（main 上新加的，2026-12-22；和系统侧约定的接口见 Alia Pad 的卡带文档"运动传感器"）：手柄的加速度计和陀螺仪。
+- **体感**（0.4 新加的，2026-12-22；和系统侧约定的接口见 Alia Pad 的卡带文档"运动传感器"）：手柄的加速度计和陀螺仪。
   ```python
   m = e.motion
   m.enabled = True        # 默认关；打开了才去读设备（init 里打开）
@@ -448,7 +448,7 @@ fx.count, fx.clear(), fx.active = False                       # 关掉：不模�
   - 引擎怎么找到设备（手柄的 phys 配对运动设备，直接读 evdev，后台线程）见 `src/platform/motion.hpp`；没有运动传感器的环境就是 `available = False`，游戏要能处理。卡带清单的 `[input] uses` 写上 `"motion"`。
   - sandbox 里有一个跟着倾斜的托盘（球在上面滚），R3 开关自由相机的体感瞄准。传感器本身（轴的方向、校准）由系统检查：Alia Pad 的设置里有体感页。
   - 常用的两件在 `alia_kit`（§7.1）：`kit.Tilt` 是互补滤波：陀螺一个采样一个采样地转估计，加速度计慢慢拉回重力方向，晃动时少信加速度计，自己学传感器的比例（0.92 g 也行）。`kit.GyroAim` 的偏航绕重力方向，怎么拿机器都对；俯仰绕手柄的 +x。
-- **振动**（2026-12-23 按马达实物做完，main 上新加的；系统侧的约定在 Alia Pad 的 `devkit/docs/runtime.md` §3）：
+- **振动**（2026-12-23 按马达实物做完，0.4 新加的；系统侧的约定在 Alia Pad 的 `devkit/docs/runtime.md` §3）：
   ```python
   e.rumble(0.8, 0.3, 200)                  # low 左马达（强）、high 右马达（弱），0..1，从现在起 ms 毫秒；替换正在放的
   e.rumble(0.3, 0, 20000)                  # 多长都行：引擎自己续
@@ -498,14 +498,14 @@ kit.box(sx, sy, sz, colour, centre=(0, 0, 0))             # 箱子；colour 一�
 kit.sphere(radius, colour, rings=6, segments=10)          # 低多边形球，100 个三角形
 kit.cylinder(radius, height, colour, segments=10, cap=None)  # 立着的圆柱，y 从 0 到 height（柱子、树干）
 kit.plane(width, depth, colour, divisions=1, checker=None, tiles=None)   # y=0 的平地，checker 给了就是棋盘格；tiles：带纹理时铺几遍
-kit.quad(width, height, material, centre=(0, 0, 0), tiles=1) # 立着的矩形，朝 -Z，纹理正着贴：牌子、屏幕、树叶片（main 上新加的）
-kit.textured_box(sx, sy, sz, material, centre=(0, 0, 0))     # 每个面贴整张纹理的箱子（main 上新加的）
+kit.quad(width, height, material, centre=(0, 0, 0), tiles=1) # 立着的矩形，朝 -Z，纹理正着贴：牌子、屏幕、树叶片（0.4 新加的）
+kit.textured_box(sx, sy, sz, material, centre=(0, 0, 0))     # 每个面贴整张纹理的箱子（0.4 新加的）
 kit.sprite(width=1, height=1, material=None, pivot=(0.5, 0))  # 精灵：朝 +Z 的方片，给公告板用（§3.3）；pivot 从左下角算，默认底边中点
-kit.frames(tex.regions, "coin")           # 图集里 coin0、coin1 … 按数字排的 uv rect 列表（main 上新加的）
+kit.frames(tex.regions, "coin")           # 图集里 coin0、coin1 … 按数字排的 uv rect 列表（0.4 新加的）
 book = kit.Flipbook(frames, fps=10, loop=True, offset=0)     # 帧动画：book.update(dt)、book.rect、book.frame、book.done、book.apply(node)
-kit.glow_texture(e, size=32, softness=1.0)  # 软边的白点纹理：光晕、火花（ADD 材质 + kit.sprite，§3.3）（main 上新加的）
+kit.glow_texture(e, size=32, softness=1.0)  # 软边的白点纹理：光晕、火花（ADD 材质 + kit.sprite，§3.3）（0.4 新加的）
 kit.rumble_tap(0.5), kit.rumble_hit(1.0), kit.rumble_explosion(1.0, seconds=0.8), kit.rumble_heartbeat(bpm=70, strength=0.8)
-                                          # 振动波形：e.rumble_pattern 的步子（§7）；心跳配 loop=True（main 上新加的）
+                                          # 振动波形：e.rumble_pattern 的步子（§7）；心跳配 loop=True（0.4 新加的）
 height = kit.hills(seed=1, amplitude=2.0, scale=0.06, octaves=3)   # 函数 (x, z) -> y：起伏的山坡，同一个 seed 一样
 t = kit.Terrain(e, size=64, cell=4, height=height, colours=(21, 20), centre=(0, 0))  # 画地面 + set_ground
 kit.environment(e, "dusk")                                # day / dusk / night / overcast：天空、雾、太阳、角色光
@@ -546,7 +546,7 @@ kit.pal.RED, kit.pal.GRASS, ...        # 默认调色板的索引（网格、tin
 
 ## 8. 还没有的（以后）
 
-- **纹理的其余部分**：纹理对象、HUD 里的图片、带纹理的材质、资源包里的纹理和 mipmap 已经有了（main 上）；图集、ETC2、公告板粒子按 `docs/textures.md` 的 T3 做。
+- **纹理的其余部分**：纹理对象、HUD 里的图片、带纹理的材质、资源包里的纹理和 mipmap 已经有了（0.4）；图集、ETC2、公告板粒子按 `docs/textures.md` 的 T3 做。
 - **公告板粒子、光晕粒子**：老掌机（PS1、N64、PSP）的做法是**加法混合的公告板**：朝相机的小方块，贴一张中心亮、边缘透明的径向渐变，颜色直接加在背后的像素上。比半透明的壳便宜得多：两个三角形；加法和顺序无关，所以不用排序、一个模板仍然一次 instanced draw；开销只在填充率（估计 1000 个、每个约 20×20 像素，约 1.7 个全屏层，板上约 0.6 ms）。要做的三件事：材质加 `AlphaMode.ADD`（加法的部分也走实例化、不排序）；粒子系统里让方块朝相机；软边的贴图（等纹理），或者不用纹理的替代：中心亮、边缘为 0 的小圆盘，靠顶点颜色带一个亮度。现在的"发光"只是材质的 emissive + 不受雾影响（sandbox 的发光球）。
 - **粒子的其他部分**：子发射器（死亡、落地时触发另一个发射器）、从资源包读模板、粒子和碰撞体的碰撞。
 - **字体**：HUD 只有一套内置的 5×7 像素字体，只有 ASCII。要显示中文，得先做字体：资源包里的位图字体（一张字形图集 + 字符表），打包时只烘焙游戏用到的汉字（掌机上整套 CJK 太大），像素风的 CJK 字体（比如 12 px，要挑许可合适的）。和 E7 的 2D 一起做（`architecture.md` §6.3）。

@@ -1,7 +1,7 @@
 # 纹理
 
 > **规划定于 2026-11-04**（用户确认：按 T1 → T2 → T3 的顺序，默认 `nearest` 过滤；T3 再分成 a → b → c → d，读回材质、`load_assets`、
-> 引擎自带 etcpak 也是那天定的）。**T1–T3 都做了**（main 上，还没发布）：T3d 在 2026-12-22 提到 T3c 前面，扩成公告板和
+> 引擎自带 etcpak 也是那天定的）。**T1–T3 都做了**（0.4 发布）：T3d 在 2026-12-22 提到 T3c 前面，扩成公告板和
 HD-2D 精灵，和 T3b 的图集一起测；T3c（ETC2）2026-12-23 做完。
 
 引擎原来没有纹理：材质只有调色板色和顶点色，网格没有 UV，HUD 只能画矩形、文字和相机画面。下面把用到纹理的几件事放在一起规划：
@@ -189,7 +189,7 @@ e.hud_image(assets.textures["crate"], 8, 8, 32, 32)              # 包里的纹�
 | T3d ✅ | 公告板（`upright` / `full`）、每个实例的 `uv_rect`、`kit.sprite` / `frames` / `Flipbook`、公告板粒子、`AlphaMode.ADD`、`kit.glow_texture`（2026-12-22 提前） | HD-2D 精灵、火花、烟、光晕 |
 | T3c ✅ | ETC2 压缩（`compress = "etc2"`、`ae.encode_etc2`、`add_compressed_texture`、`tex.format` / `gpu_bytes`） | 纹理多的正式游戏 |
 
-每一步都在 main 上，只加不改；发布时（和其他库一起）写进 api.md。
+每一步都只加不改，0.4 一起发布，接口写在 api.md。
 
 导入外部美术（glTF、PNG、`alia assets`）是另一条线，见 `docs/import.md`：I1 已经做了，T3b 的图集和 T3c 的 ETC2 都接在它的
 `alia assets` 上；I2（节点层级、插件构建、预算）排在最后、T3c 之后（2026-12-22 定），因为预算要按 ETC2 的真实大小算：`tex.gpu_bytes` 就是那个大小。I2 已经做了（2026-12-23，`import.md` §4），预算按的就是这个大小。
